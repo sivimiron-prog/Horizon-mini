@@ -37,6 +37,11 @@ Phone → dongle:
 | `START` / `STOP` | run / stop the program |
 | `SHOT` | one test shot with current settings |
 | `FOCUS` | half-press pulse |
+| `SHOT <delay>` | remote shot (camera pulse) after a self-timer delay in s (0 = now) |
+| `BULB <sec> [delay]` | timed bulb exposure, optional self-timer |
+| `OPEN [delay]` / `CLOSE` | open the shutter until CLOSE (safety close after 4 h) |
+| `BURST <n> <gap>` | n shots, gap s between them |
+| `FOCUS ON` / `FOCUS OFF` | hold half-press (auto release after 10 s) |
 | `GET` | ask for a status line |
 | `INFO` | ask for an info line |
 
@@ -53,7 +58,7 @@ Ramp exposure at t seconds after `begin`: `u = clamp(t/(len*60))`, S-curve `u = 
 
 Dongle → phone (one JSON per line):
 ```json
-{"t":"status","state":"idle|wait|run|expose|done|low","frame":12,"frames":300,"exp":2.5,"next":4.1,"left":2880,"pct":78,"chg":false}
+{"t":"status","state":"idle|wait|run|expose|done|low|remote","frame":12,"frames":300,"exp":2.5,"next":4.1,"left":2880,"pct":78,"chg":false}
 {"t":"info","name":"Horizon Mini","fw":"1.0","batt":3.92}
 ```
 
@@ -62,3 +67,5 @@ Shutter D9, focus D8, button D10, LED D5, charge-block D4, battery sense D3, boo
 
 ## Firmware
 Stage 1 firmware (cable control) is in [`firmware/`](firmware/). Flash `firmware/HorizonMini.ino.merged.bin` at 0x0 with https://espressif.github.io/esptool-js/ - see firmware/README.md.
+
+Remote status extras: `mk` (shot|bulb|open|burst|focus), `cd` self-timer seconds left, `el` seconds the shutter has been open, `len` bulb length, `bn` burst shots left.

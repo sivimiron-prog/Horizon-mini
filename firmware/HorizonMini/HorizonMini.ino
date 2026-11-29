@@ -33,7 +33,7 @@ const int PIN_BATT    = D3;
 const int PIN_BOOST   = D2;
 const gpio_num_t WAKE_GPIO = GPIO_NUM_9;   // = D10
 
-const char *FW_VERSION = "1.0-stage1";
+const char *FW_VERSION = "1.1-stage1";
 
 // ---------------- settings ----------------
 struct Settings {
@@ -89,13 +89,17 @@ float lastExposure = NAN;
 void lines(bool sh, bool fo) { digitalWrite(PIN_SHUTTER, sh); digitalWrite(PIN_FOCUS, fo); }
 void addStep(bool sh, bool fo, uint32_t ms) { if (stepCount < 40) steps[stepCount++] = {sh, fo, ms}; }
 bool busy() { return stepIdx >= 0; }
-void runSteps() { if (stepCount) { stepIdx = 0; stepT0 = millis(); lines(steps[0].shutter, steps[0].focus); } }
+uint32_t exposeStartMs = 0, exposeLenMs = 0;     // current shutter-closed step (for live timers)
+void enterStep() { stepT0 = millis(); lines(steps[stepIdx].shutter, steps[stepIdx].focus);
+  if (steps[stepIdx].shutter) { exposeStartMs = stepT0; exposeLenMs = steps[stepIdx].holdMs; } }
+bool shutterOpen() { return stepIdx >= 0 && steps[stepIdx].shutter; }
+void runSteps() { if (stepCount) { stepIdx = 0; enterStep(); } }
 void serviceSteps() {
   if (stepIdx < 0) return;
   if (millis() - stepT0 >= steps[stepIdx].holdMs) {
     stepIdx++;
     if (stepIdx >= stepCount) { lines(false, false); stepIdx = -1; stepCount = 0; return; }
-    stepT0 = millis(); lines(steps[stepIdx].shutter, steps[stepIdx].focus);
+    enterStep();
   }
 }
 void abortSteps() { stepIdx = -1; stepCount = 0; lines(false, false); }
@@ -151,7 +155,36 @@ void startProgram() {
   frame = 0; startMs = millis();
   state = WAITING; nextShotMs = millis() + (uint32_t)(S.delay * 1000);
 }
-void stopProgram() { abortSteps(); state = IDLE; }
+// ---------------- remote (manual) jobs ----------------
+// kind: 0 none, 1 shot, 2 timed bulb, 3 open (hold until CLOSE), 4 burst, 5 focus hold
+const uint32_t MAX_OPEN_MS = 4UL * 3600UL * 1000UL;   // safety: an open shutter closes after 4 h
+int mKind = 0; uint32_t mAt = 0; float mBulb = 0; int mLeft = 0; float mGap = 1; bool mStarted = false;
+const char *mNames[] = {"", "shot", "bulb", "open", "burst", "focus"};
+bool programActive() { return state == WAITING || state == RUNNING; }
+void cancelManual() { if (mKind) abortSteps(); mKind = 0; mStarted = false; }
+void startManual(int kind, float delaySec) {
+  if (programActive() || state == LOWBATT) { bleSend("{\"t\":\"err\",\"msg\":\"busy: stop the program first\"}"); return; }
+  cancelManual(); mKind = kind; mAt = millis() + (uint32_t)(max(delaySec, 0.0f) * 1000); mStarted = false;
+}
+void serviceManual() {
+  if (!mKind) return;
+  if (mStarted && !busy()) {                       // previous step list finished
+    if (mKind == 4 && mLeft > 0) { mStarted = false; mAt = millis() + (uint32_t)(mGap * 1000); }
+    else { mKind = 0; mStarted = false; return; }
+  }
+  if (mStarted || (int32_t)(millis() - mAt) < 0) return;
+  stepCount = 0;
+  if (mKind == 5) addStep(false, true, 10000);     // half-press, auto-release after 10 s
+  else {
+    addPreamble();
+    if (mKind == 1) { addExposure(0); lastExposure = NAN; }
+    else if (mKind == 2) { addExposure(mBulb); lastExposure = mBulb; }
+    else if (mKind == 3) { addStep(true, S.focusPre, MAX_OPEN_MS); lastExposure = NAN; }
+    else if (mKind == 4) { addExposure(0); mLeft--; lastExposure = NAN; }
+  }
+  runSteps(); mStarted = true;
+}
+void stopProgram() { cancelManual(); abortSteps(); state = IDLE; }
 
 void serviceProgram() {
   if (state != WAITING && state != RUNNING) return;
@@ -174,7 +207,13 @@ void sendStatus() {
   JsonDocument d;
   d["t"] = "status";
   const char *names[] = {"idle", "wait", "run", "done", "low"};
-  d["state"] = busy() && state == RUNNING ? "expose" : names[state];
+  d["state"] = (busy() && state == RUNNING) || (mKind && shutterOpen()) ? "expose" : (mKind ? "remote" : names[state]);
+  if (mKind) {
+    d["mk"] = mNames[mKind];
+    if (!mStarted) { int32_t cd = (int32_t)(mAt - millis()); d["cd"] = cd > 0 ? cd / 1000.0f : 0; }
+    if (shutterOpen()) { d["el"] = (millis() - exposeStartMs) / 1000.0f; if (mKind != 3) d["len"] = exposeLenMs / 1000.0f; }
+    if (mKind == 4) d["bn"] = mLeft;
+  }
   d["frame"] = frame; d["frames"] = S.frames;
   if (!isnan(lastExposure)) d["exp"] = lastExposure; else d["exp"] = nullptr;
   if (state == WAITING || state == RUNNING) {
@@ -219,8 +258,24 @@ void handleLine(String line) {
   if (cmd == "SET") { JsonDocument j; if (deserializeJson(j, arg)) { bleSend("{\"t\":\"err\",\"msg\":\"bad json\"}"); return; } applyJson(j); saveSettings(arg); sendStatus(); }
   else if (cmd == "START") { if (state != LOWBATT) startProgram(); sendStatus(); }
   else if (cmd == "STOP") { stopProgram(); sendStatus(); }
-  else if (cmd == "SHOT") { if (!busy()) { buildShot(); } }
-  else if (cmd == "FOCUS") { if (!busy()) { stepCount = 0; addStep(false, true, S.focusMs); runSteps(); } }
+  else if (cmd == "SHOT") {                       // SHOT [delay s]  (no arg while a program runs = old test shot)
+    if (arg.length()) startManual(1, arg.toFloat());   // remote shot (camera pulse)
+    else if (!busy()) buildShot(); }                    // test shot with the current program settings
+  else if (cmd == "BULB") {                       // BULB <seconds> [delay s]
+    int s2 = arg.indexOf(' '); float sec = arg.substring(0, s2 < 0 ? arg.length() : s2).toFloat();
+    float dl = s2 < 0 ? 0 : arg.substring(s2 + 1).toFloat();
+    if (sec >= 0.05f) { mBulb = sec; startManual(2, dl); } }
+  else if (cmd == "OPEN") startManual(3, arg.toFloat());
+  else if (cmd == "CLOSE") { if (mKind == 3 || mKind == 2) cancelManual(); }
+  else if (cmd == "BURST") {                      // BURST <count> <gap s>
+    int s2 = arg.indexOf(' '); int n = arg.substring(0, s2 < 0 ? arg.length() : s2).toInt();
+    float g = s2 < 0 ? 1 : arg.substring(s2 + 1).toFloat();
+    if (n > 0) { mLeft = min(n, 999); mGap = max(g, 0.3f); startManual(4, 0); } }
+  else if (cmd == "FOCUS") {                      // FOCUS | FOCUS ON | FOCUS OFF
+    String a = arg; a.toUpperCase();
+    if (a == "ON") startManual(5, 0);
+    else if (a == "OFF") { if (mKind == 5) cancelManual(); }
+    else if (!busy()) { stepCount = 0; addStep(false, true, S.focusMs); runSteps(); } }
   else if (cmd == "TIME") { int s2 = arg.indexOf(' '); epochAtSync = (uint32_t)strtoul(arg.substring(0, s2 < 0 ? arg.length() : s2).c_str(), nullptr, 10); msAtSync = millis(); }
   else if (cmd == "GET") sendStatus();
   else if (cmd == "INFO") sendInfo();
@@ -257,8 +312,8 @@ void serviceButton() {
   if (!down && btnWasDown && now - btnDownAt > 30) { pendingClicks++; lastRelease = now; }
   btnWasDown = down;
   if (pendingClicks && !down && now - lastRelease > 350) {
-    if (pendingClicks == 1) { if (state == WAITING || state == RUNNING) stopProgram(); else startProgram(); flash(300); }
-    else { if (!busy()) buildShot(); flash(80); }                          // double click = test shot
+    if (pendingClicks == 1) { if (mKind) cancelManual(); else if (programActive()) stopProgram(); else startProgram(); flash(300); }
+    else { if (!busy() && !programActive()) startManual(1, 0); flash(80); }                          // double click = test shot
     pendingClicks = 0; if (bleConnected) sendStatus();
   }
 }
@@ -266,7 +321,7 @@ void serviceButton() {
 void serviceLed() {
   uint32_t now = millis();
   if (ledUntil && (int32_t)(now - ledUntil) >= 0) { digitalWrite(PIN_LED, LOW); ledUntil = 0; }
-  if (busy() && state == RUNNING) digitalWrite(PIN_LED, HIGH);                     // on while exposing
+  if (shutterOpen()) digitalWrite(PIN_LED, HIGH);                     // on while exposing
   else if (!ledUntil) digitalWrite(PIN_LED, LOW);
   uint32_t beat = state == LOWBATT ? 500 : (bleConnected ? 2000 : 4000);
   if (now - lastBeat > beat && !busy()) { lastBeat = now; flash(state == LOWBATT ? 250 : 30); }
@@ -306,13 +361,14 @@ void loop() {
   if (Serial.available()) { String l = Serial.readStringUntil('\n'); handleLine(l); lastActivity = millis(); }
 
   serviceSteps();
+  serviceManual();
   serviceProgram();
   serviceButton();
   serviceLed();
 
   uint32_t now = millis();
-  if (bleConnected && now - lastStatus > 1000) { lastStatus = now; sendStatus(); }
-  if (state == WAITING || state == RUNNING || busy()) lastActivity = now;
+  if (bleConnected && now - lastStatus > (mKind ? 500UL : 1000UL)) { lastStatus = now; sendStatus(); }
+  if (state == WAITING || state == RUNNING || busy() || mKind) lastActivity = now;
   // battery protection
   static uint32_t lastBattCheck = 0;
   if (now - lastBattCheck > 10000) { lastBattCheck = now; float v = battVolts(); if (v > 2.5 && v < 3.30 && state != LOWBATT) { stopProgram(); state = LOWBATT; }

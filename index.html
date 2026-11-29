@@ -39,6 +39,15 @@ canvas{width:100%;height:170px;display:block;background:var(--bg);border-radius:
 table{width:100%;border-collapse:collapse;font-size:14px}td{padding:5px 2px;border-bottom:1px solid var(--line)}td:last-child{text-align:right}
 #log{font:12px ui-monospace,monospace;max-height:140px;overflow:auto;color:var(--dim);white-space:pre-wrap}
 .soon{opacity:.75}
+.shootBtn{display:block;margin:6px auto 10px;width:150px;height:150px;border-radius:50%;border:6px solid var(--line);background:var(--acc);color:#1a1000;font-size:22px;font-weight:800;letter-spacing:1px}
+.shootBtn:active{transform:scale(.96)}
+.holdBtn{user-select:none;-webkit-user-select:none;touch-action:none}
+.holdBtn.on{background:var(--ok);color:#002010}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
+.chips button{flex:1;min-width:56px;background:var(--bg);color:var(--txt);border:1px solid var(--line);border-radius:9px;padding:8px 4px;font-size:14px}
+.chips button.sel{border-color:var(--acc);color:var(--acc)}
+.timer{font-size:42px;font-weight:700;text-align:center;font-variant-numeric:tabular-nums;margin:4px 0}
+.btn.open{background:var(--bad);color:#fff}
 </style>
 </head>
 <body>
@@ -49,6 +58,7 @@ table{width:100%;border-collapse:collapse;font-size:14px}td{padding:5px 2px;bord
 </header>
 <nav id="tabs">
   <button data-t="shoot" class="sel">Shoot</button>
+  <button data-t="remote">Remote</button>
   <button data-t="tl">Timelapse</button>
   <button data-t="sun">Sun</button>
   <button data-t="hdr">HDR</button>
@@ -86,6 +96,39 @@ table{width:100%;border-collapse:collapse;font-size:14px}td{padding:5px 2px;bord
     <button class="btn go" id="btnStart">Start</button>
     <div class="two"><button class="btn" id="btnTest">Test shot</button><button class="btn" id="btnFocus">Focus</button></div>
     <button class="btn stop" id="btnStop">Stop</button>
+  </div>
+</section>
+
+<!-- REMOTE -->
+<section id="remote">
+  <div class="card">
+    <h2>Remote</h2>
+    <div class="timer" id="rmTimer">Ready</div>
+    <div class="note" id="rmNote" style="text-align:center">Works like a cable remote. Camera on, any mode.</div>
+    <button class="shootBtn" id="rmShoot">SHOOT</button>
+    <div class="row"><label>Self-timer</label></div>
+    <div class="chips" id="rmDelay"><button data-v="0" class="sel">Off</button><button data-v="2">2 s</button><button data-v="5">5 s</button><button data-v="10">10 s</button></div>
+    <button class="btn holdBtn" id="rmFocus">Hold for half-press (focus)</button>
+    <button class="btn stop" id="rmCancel">Cancel</button>
+  </div>
+  <div class="card">
+    <h2>Bulb</h2>
+    <div class="note">Set the camera dial to <b>B</b> (bulb). Self-timer above also applies here.</div>
+    <div class="row"><label>Timed exposure</label><input id="rmBulb" type="number" min="0.1" step="1" value="30"></div>
+    <div class="chips" id="rmBulbQuick"><button data-v="15">15 s</button><button data-v="30">30 s</button><button data-v="60">1 min</button><button data-v="120">2 min</button><button data-v="300">5 min</button></div>
+    <button class="btn go" id="rmBulbGo">Start timed bulb</button>
+    <button class="btn" id="rmOpen">Open shutter (hold until I close)</button>
+    <div class="note">Open shutter stays open until you tap Close, press the dongle button, or 4 hours pass.</div>
+  </div>
+  <div class="card">
+    <h2>Burst</h2>
+    <div class="row"><label>Shots</label><input id="rmBurstN" type="number" min="1" value="5"></div>
+    <div class="row"><label>Gap between shots (s)</label><input id="rmBurstGap" type="number" min="0.3" step="0.5" value="1"></div>
+    <button class="btn" id="rmBurst">Start burst</button>
+  </div>
+  <div class="card soon">
+    <h2>Coming with USB control</h2>
+    <div class="note">Set shutter speed, ISO and aperture, and see the last photo's exposure, right from this tab.</div>
   </div>
 </section>
 
@@ -205,7 +248,7 @@ function fmtDur(s){ if(!isFinite(s)||s<0) return '–'; s=Math.round(s); const h
 function fmtClock(d){ return d? d.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}) : '–'; }
 
 // ---------- saved settings ----------
-const FIELDS = ['mode','interval','frames','delay','shutterMode','bulb','rStart','rEnd','rBegin','rLen','rCurve','rStretch',
+const FIELDS = ['rmBulb','rmBurstN','rmBurstGap','mode','interval','frames','delay','shutterMode','bulb','rStart','rEnd','rBegin','rLen','rCurve','rStretch',
   'sLat','sLon','sKind','hMethod','hAebShots','hAebHold','hMid','hFrames','hEv','hGap','hRepeat','pulse','preFocus','preFocusMs','wake','minGap','night'];
 function save(){ try{ const o={}; FIELDS.forEach(f=>{const e=$(f); o[f]= e.type==='checkbox'? e.checked : e.value;}); localStorage.setItem('hm', JSON.stringify(o)); }catch(e){} }
 function load(){ try{ const o=JSON.parse(localStorage.getItem('hm')||'{}'); FIELDS.forEach(f=>{ if(o[f]!==undefined){const e=$(f); if(e.type==='checkbox') e.checked=o[f]; else e.value=o[f];} }); }catch(e){} }
@@ -317,8 +360,36 @@ $('btnStop').onclick=()=>send('STOP');
 $('btnTest').onclick=()=>send('SHOT');
 $('btnFocus').onclick=()=>send('FOCUS');
 
+// ---------- remote ----------
+let rm={kind:'', el:null, len:null, cd:null, at:0};
+const rmDelay=()=>{ const b=document.querySelector('#rmDelay .sel'); return b? parseFloat(b.dataset.v) : 0; };
+document.querySelectorAll('#rmDelay button').forEach(b=>b.onclick=()=>{ document.querySelectorAll('#rmDelay button').forEach(x=>x.classList.remove('sel')); b.classList.add('sel'); });
+document.querySelectorAll('#rmBulbQuick button').forEach(b=>b.onclick=()=>{ $('rmBulb').value=b.dataset.v; save(); });
+$('rmShoot').onclick=()=>send('SHOT '+rmDelay());
+$('rmBulbGo').onclick=()=>{ const s=num('rmBulb'); if(s>0) send(`BULB ${s} ${rmDelay()}`); };
+$('rmOpen').onclick=()=>{ if(rm.kind==='open') send('CLOSE'); else send('OPEN '+rmDelay()); };
+$('rmBurst').onclick=()=>send(`BURST ${parseInt($('rmBurstN').value)||1} ${num('rmBurstGap')||1}`);
+$('rmCancel').onclick=()=>send('STOP');
+const fb=$('rmFocus');
+fb.addEventListener('pointerdown', e=>{ e.preventDefault(); fb.classList.add('on'); fb.setPointerCapture(e.pointerId); send('FOCUS ON'); });
+['pointerup','pointercancel'].forEach(ev=>fb.addEventListener(ev, ()=>{ if(fb.classList.contains('on')){ fb.classList.remove('on'); send('FOCUS OFF'); } }));
+function fmtClock(s){ s=Math.max(0,s); const m=Math.floor(s/60), r=s-m*60; return m? `${m}:${r.toFixed(0).padStart(2,'0')}` : r.toFixed(1)+' s'; }
+function rmShow(m){ rm={kind:m.mk||'', el:m.el??null, len:m.len??null, cd:m.cd??null, bn:m.bn, at:performance.now()};
+  $('rmOpen').textContent = rm.kind==='open' ? 'Close shutter' : 'Open shutter (hold until I close)';
+  $('rmOpen').classList.toggle('open', rm.kind==='open'); rmTick(); }
+function rmTick(){ const t=$('rmTimer'), n=$('rmNote'), dt=(performance.now()-rm.at)/1000;
+  if(!rm.kind){ t.textContent='Ready'; n.textContent='Works like a cable remote. Camera on, any mode.'; return; }
+  if(rm.cd!=null && rm.cd-dt>0){ t.textContent=Math.ceil(rm.cd-dt)+''; n.textContent='Self-timer…'; return; }
+  if(rm.el!=null){ const el=rm.el+dt;
+    if(rm.len!=null && rm.len>=1){ t.textContent=fmtClock(rm.len-el); n.textContent=`Bulb ${fmtClock(rm.len)} - time left`; }
+    else if(rm.kind==='open'){ t.textContent=fmtClock(el); n.textContent='Shutter open - tap Close shutter to end'; }
+    else { t.textContent='●'; n.textContent= rm.kind==='burst'? `Burst - ${rm.bn} left` : 'Shot'; }
+    return; }
+  t.textContent= rm.kind==='focus' ? 'Focus' : (rm.kind==='burst' ? `${rm.bn} left` : '…'); n.textContent= rm.kind==='focus' ? 'Half-press held' : ''; }
+setInterval(()=>{ if(rm.kind) rmTick(); }, 200);
+
 // ---------- status display ----------
-function showStatus(m){ const names={idle:'Idle',wait:'Waiting',run:'Running',expose:'Exposing',done:'Done',low:'Battery low'};
+function showStatus(m){ const names={idle:'Idle',wait:'Waiting',run:'Running',expose:'Exposing',done:'Done',low:'Battery low',remote:'Remote'}; rmShow(m);
   $('stState').textContent=names[m.state]||m.state; $('stFrame').textContent=`${m.frame||0} / ${m.frames||'∞'}`;
   $('stExp').textContent= m.exp==null? 'camera' : fmtExp(m.exp); $('stNext').textContent= m.next!=null? fmtDur(m.next) : '–'; $('stLeft').textContent= m.left!=null? fmtDur(m.left) : '–';
   $('stBar').style.width = m.frames? Math.min(100,100*m.frame/m.frames)+'%' : '0%';
@@ -326,7 +397,21 @@ function showStatus(m){ const names={idle:'Idle',wait:'Waiting',run:'Running',ex
 function showInfo(m){ $('devTable').innerHTML = Object.entries(m).filter(([k])=>k!=='t').map(([k,v])=>`<tr><td>${k}</td><td>${v}</td></tr>`).join(''); }
 
 // ---------- demo device ----------
-function Demo(){ let cfg=packet(), st='idle', frame=0, t0=0, nextAt=0, timer=null, batt=87;
+function Demo(){ let cfg=packet(), st='idle', frame=0, t0=0, nextAt=0, timer=null, batt=87, man=null, mt=null;
+  const manual=(c,r)=>{ const now=Date.now(), a=parseFloat(r[0]), b=parseFloat(r[1]);
+    if(c==='CLOSE'||(c==='FOCUS'&&r[0]==='OFF')){ man=null; }
+    else if(c==='FOCUS'){ man= r[0]==='ON'? {k:'focus', start:now, len:null} : null; }
+    else if(c==='SHOT'){ man= r.length? {k:'shot', start:now+(a||0)*1000, len:0.3} : null; }
+    else if(c==='BULB'){ man={k:'bulb', start:now+(b||0)*1000, len:a}; }
+    else if(c==='OPEN'){ man={k:'open', start:now+(a||0)*1000, len:null}; }
+    else if(c==='BURST'){ man={k:'burst', start:now, len:0.3, n:a, gap:b||1}; }
+    clearInterval(mt); if(man) mt=setInterval(mtick,250); mtick(); };
+  const mtick=()=>{ const now=Date.now(); const o={t:'status',state:'idle',frame,frames:cfg.frames,pct:batt};
+    if(man){ if(man.len!=null && now>man.start+man.len*1000){ if(man.k==='burst'&&man.n>1){ man.n--; man.start=now+man.gap*1000; } else man=null; } }
+    if(man){ o.state= now>=man.start? 'expose':'remote'; o.mk=man.k; if(now<man.start) o.cd=(man.start-now)/1000; else { o.el=(now-man.start)/1000; if(man.k!=='open'&&man.len) o.len=man.len; }
+      if(man.k==='burst') o.bn=man.n-1; if(man.k==='focus'){ o.state='remote'; delete o.el; } }
+    else clearInterval(mt);
+    emit(o); };
   const emit=o=>setTimeout(()=>onLine(JSON.stringify(o)),30);
   const exposure=now=>{ if(cfg.mode==='ramp'){ const b=cfg.ramp.begin? cfg.ramp.begin*1000 : t0; return rampExp(Math.max(0,(now-b)/1000*20), {start:cfg.ramp.start,end:cfg.ramp.end,len:cfg.ramp.len,curve:cfg.ramp.curve}); }
     return cfg.shutter==='bulb'? cfg.bulb : null; };
@@ -336,10 +421,11 @@ function Demo(){ let cfg=packet(), st='idle', frame=0, t0=0, nextAt=0, timer=nul
     const e=exposure(now); emit({t:'status',state:st,frame,frames:cfg.frames,exp:e,next:Math.max(0,(nextAt-now)/1000*20),left:cfg.frames? (cfg.frames-frame)*cfg.interval : null,pct:batt}); };
   this.cmd=line=>{ log('> '+line.slice(0,80)); const [c,...r]=line.split(' ');
     if(c==='SET') cfg=JSON.parse(r.join(' ')); else if(c==='START'){ frame=0; t0=Date.now(); st='wait'; nextAt=Date.now()+cfg.delay*1000/20; clearInterval(timer); timer=setInterval(tick,250); }
-    else if(c==='STOP'){ st='idle'; clearInterval(timer); tick(); } else if(c==='SHOT'||c==='FOCUS'){ log('(demo) '+c.toLowerCase()); }
+    else if(c==='STOP'){ st='idle'; man=null; clearInterval(timer); tick(); }
+    else if(['SHOT','BULB','OPEN','CLOSE','BURST','FOCUS'].includes(c)){ manual(c, r); }
     else if(c==='INFO') emit({t:'info',name:'Horizon Mini (demo)',fw:'demo',pins:'D9 shutter, D8 focus, D10 button, D5 LED'});
     else if(c==='GET') tick(); };
-  this.stop=()=>clearInterval(timer); }
+  this.stop=()=>{ clearInterval(timer); clearInterval(mt); }; }
 $('btnDemo').onclick=()=>{ if(dev) return; if(demo){ demo.stop(); demo=null; setConn(false); return; } demo=new Demo(); setConn(true,'demo (20× speed)'); demo.cmd('INFO'); demo.cmd('GET'); };
 
 // ---------- init ----------

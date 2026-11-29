@@ -1,6 +1,6 @@
 # Horizon Mini firmware, stage 1 (cable control)
 
-Board: Seeed XIAO ESP32S3. Version: 1.0-stage1.
+Board: Seeed XIAO ESP32S3. Version: 1.1-stage1 (adds the Remote tab commands: SHOT with self-timer, BULB, OPEN/CLOSE, BURST, FOCUS ON/OFF).
 
 This stage covers the 2.5 mm cable: intervalometer, bulb ramping, cable HDR (AEB or bulb brackets), test shot and focus. It also includes Bluetooth to the Horizon Mini web app, the button, the LED, battery reading and sleep.
 The USB camera control (stages 2–4) comes next. In this stage the 5 V boost always stays OFF.
@@ -36,11 +36,11 @@ The USB camera control (stages 2–4) comes next. In this stage the 5 V boost al
 5. Battery: `INFO` shows `batt` in volts. It should match your meter on the battery within about 0.05 V.
 
 ## Button and LED
-- **Short press:** start or stop the current program, using the last settings sent from the app.
+- **Short press:** start or stop the current program, using the last settings sent from the app. During a remote bulb or burst, a short press cancels it.
 - **Double press:** test shot.
 - **Hold 2 s:** sleep. The LED blinks 3 times. Press once to wake.
 - **LED:** short blink every 4 s when idle (every 2 s when the phone is connected), steady on during each exposure, slow blink when the battery is low.
 - **Auto-sleep:** after 10 min idle with no phone connected.
 - **Low battery:** the shoot stops below 3.30 V and resumes normal operation once the battery is above 3.60 V.
 
-The sketch also accepts every Bluetooth command over USB serial (TIME, SET, START, STOP, SHOT, FOCUS, GET, INFO).
+The sketch also accepts every Bluetooth command over USB serial (TIME, SET, START, STOP, SHOT, BULB, OPEN, CLOSE, BURST, FOCUS, GET, INFO).
