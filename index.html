@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0c0e16">
+<title>Horizon Mini</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<style>
+:root{--bg:#0c0e16;--card:#161a26;--line:#262c3d;--txt:#e8eaf2;--dim:#8a91a8;--acc:#ffaa3c;--ok:#4cd28a;--bad:#ff5a5a}
+body.night{--bg:#000;--card:#120000;--line:#2a0000;--txt:#ff4040;--dim:#a02020;--acc:#ff3030;--ok:#ff3030;--bad:#ff3030}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+header{position:sticky;top:0;z-index:5;background:var(--bg);padding:10px 14px 6px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px}
+header h1{font-size:17px;margin:0;flex:1;letter-spacing:.3px}
+.pill{font-size:12px;padding:3px 9px;border-radius:20px;border:1px solid var(--line);color:var(--dim);white-space:nowrap}
+.pill.on{color:var(--ok);border-color:var(--ok)}
+nav{display:flex;overflow-x:auto;gap:4px;padding:6px 10px;border-bottom:1px solid var(--line);position:sticky;top:47px;background:var(--bg);z-index:4}
+nav button{flex:0 0 auto;background:none;border:0;color:var(--dim);padding:7px 11px;border-radius:9px;font-size:14px}
+nav button.sel{background:var(--card);color:var(--txt)}
+main{padding:12px 12px 90px;max-width:560px;margin:0 auto}
+section{display:none}section.sel{display:block}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:13px;margin-bottom:12px}
+.card h2{font-size:14px;margin:0 0 9px;color:var(--dim);font-weight:600;text-transform:uppercase;letter-spacing:.6px}
+.row{display:flex;align-items:center;gap:10px;margin:8px 0}
+.row label{flex:1;color:var(--dim)}
+.row input,.row select{width:46%;background:var(--bg);color:var(--txt);border:1px solid var(--line);border-radius:9px;padding:8px;font-size:15px}
+.row input[type=checkbox]{width:22px;height:22px}
+.btn{display:block;width:100%;border:0;border-radius:12px;padding:13px;font-size:16px;font-weight:600;margin:8px 0;background:var(--line);color:var(--txt)}
+.btn.go{background:var(--acc);color:#1a1000}.btn.stop{background:var(--bad);color:#fff}
+.two{display:flex;gap:8px}.two .btn{flex:1}
+.big{font-size:34px;font-weight:700;letter-spacing:.5px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.stat{background:var(--bg);border-radius:10px;padding:8px}.stat b{display:block;font-size:18px}.stat span{font-size:12px;color:var(--dim)}
+.note{font-size:13px;color:var(--dim)}.warn{color:var(--acc);font-size:13px}
+canvas{width:100%;height:170px;display:block;background:var(--bg);border-radius:10px}
+.bar{height:8px;background:var(--bg);border-radius:5px;overflow:hidden}.bar i{display:block;height:100%;background:var(--acc);width:0}
+table{width:100%;border-collapse:collapse;font-size:14px}td{padding:5px 2px;border-bottom:1px solid var(--line)}td:last-child{text-align:right}
+#log{font:12px ui-monospace,monospace;max-height:140px;overflow:auto;color:var(--dim);white-space:pre-wrap}
+.soon{opacity:.75}
+</style>
+</head>
+<body>
+<header>
+  <h1>Horizon Mini</h1>
+  <span id="connPill" class="pill">offline</span>
+  <span id="battPill" class="pill">–</span>
+</header>
+<nav id="tabs">
+  <button data-t="shoot" class="sel">Shoot</button>
+  <button data-t="tl">Timelapse</button>
+  <button data-t="sun">Sun</button>
+  <button data-t="hdr">HDR</button>
+  <button data-t="usb">USB</button>
+  <button data-t="set">Settings</button>
+</nav>
+<main>
+
+<!-- SHOOT -->
+<section id="shoot" class="sel">
+  <div class="card">
+    <h2>Device</h2>
+    <div class="two">
+      <button class="btn go" id="btnConnect">Connect</button>
+      <button class="btn" id="btnDemo">Demo mode</button>
+    </div>
+    <div class="note" id="connNote">Turn on Bluetooth and location, then Connect. Demo mode lets you try the app without the dongle.</div>
+  </div>
+  <div class="card">
+    <h2>Status</h2>
+    <div class="big" id="stState">Idle</div>
+    <div class="bar" style="margin:8px 0"><i id="stBar"></i></div>
+    <div class="grid">
+      <div class="stat"><b id="stFrame">0 / 0</b><span>frame</span></div>
+      <div class="stat"><b id="stExp">–</b><span>exposure</span></div>
+      <div class="stat"><b id="stNext">–</b><span>next shot in</span></div>
+      <div class="stat"><b id="stLeft">–</b><span>time left</span></div>
+    </div>
+  </div>
+  <div class="card">
+    <h2>Mode</h2>
+    <div class="row"><label>Program</label>
+      <select id="mode"><option value="interval">Timelapse</option><option value="ramp">Bulb ramp</option><option value="hdr">HDR bracket</option></select></div>
+    <div class="note" id="modeNote"></div>
+    <button class="btn go" id="btnStart">Start</button>
+    <div class="two"><button class="btn" id="btnTest">Test shot</button><button class="btn" id="btnFocus">Focus</button></div>
+    <button class="btn stop" id="btnStop">Stop</button>
+  </div>
+</section>
+
+<!-- TIMELAPSE -->
+<section id="tl">
+  <div class="card">
+    <h2>Intervalometer</h2>
+    <div class="row"><label>Interval (s)</label><input id="interval" type="number" step="0.5" min="1" value="10"></div>
+    <div class="row"><label>Frames (0 = no limit)</label><input id="frames" type="number" min="0" value="300"></div>
+    <div class="row"><label>Start delay (s)</label><input id="delay" type="number" min="0" value="5"></div>
+    <div class="row"><label>Shutter</label><select id="shutterMode"><option value="camera">Camera sets exposure</option><option value="bulb">Bulb (Horizon times it)</option></select></div>
+    <div class="row" id="rowBulb"><label>Bulb exposure (s)</label><input id="bulb" type="number" step="0.1" min="0.05" value="1"></div>
+    <div class="note" id="tlNote"></div>
+  </div>
+  <div class="card">
+    <h2>Bulb ramp</h2>
+    <div class="note">Camera on B, fixed ISO and aperture, manual focus. Exposure changes smoothly from start to end.</div>
+    <div class="row"><label>Start exposure (s)</label><input id="rStart" type="number" step="0.05" min="0.05" value="0.25"></div>
+    <div class="row"><label>End exposure (s)</label><input id="rEnd" type="number" step="0.5" min="0.05" value="20"></div>
+    <div class="row"><label>Ramp begins</label><input id="rBegin" type="time"></div>
+    <div class="row"><label>Ramp length (min)</label><input id="rLen" type="number" min="1" value="60"></div>
+    <div class="row"><label>Curve</label><select id="rCurve"><option value="s">Smooth (S-curve)</option><option value="lin">Even (stops per minute)</option></select></div>
+    <div class="row"><label>Stretch interval if needed</label><input id="rStretch" type="checkbox" checked></div>
+    <canvas id="rampCv" width="520" height="170"></canvas>
+    <div class="note" id="rampNote"></div>
+  </div>
+</section>
+
+<!-- SUN -->
+<section id="sun">
+  <div class="card">
+    <h2>Sun planner</h2>
+    <div class="note">Uses your phone's GPS, works offline.</div>
+    <div class="row"><label>Date</label><input id="sDate" type="date"></div>
+    <div class="row"><label>Latitude</label><input id="sLat" type="number" step="0.0001"></div>
+    <div class="row"><label>Longitude</label><input id="sLon" type="number" step="0.0001"></div>
+    <button class="btn" id="btnGps">Use my location</button>
+    <table id="sunTable"></table>
+  </div>
+  <div class="card">
+    <h2>Plan a ramp</h2>
+    <div class="row"><label>Shoot</label><select id="sKind"><option value="dusk">Sunset to night</option><option value="dawn">Night to sunrise</option></select></div>
+    <button class="btn go" id="btnPlan">Fill in the bulb ramp</button>
+    <div class="note" id="planNote"></div>
+  </div>
+</section>
+
+<!-- HDR -->
+<section id="hdr">
+  <div class="card">
+    <h2>HDR by cable</h2>
+    <div class="row"><label>Method</label><select id="hMethod"><option value="aeb">Camera AEB (any light)</option><option value="bulb">Bulb bracket (dusk/night)</option></select></div>
+    <div id="hAeb">
+      <div class="note">Turn on AEB in the camera and set the drive to continuous. Horizon holds the shutter until the bracket is done.</div>
+      <div class="row"><label>Shots in camera bracket</label><input id="hAebShots" type="number" min="2" max="9" value="3"></div>
+      <div class="row"><label>Hold per shot (ms)</label><input id="hAebHold" type="number" min="100" value="600"></div>
+    </div>
+    <div id="hBulb">
+      <div class="note">Camera on B. Exposures longer than about 1/30 s are timed accurately.</div>
+      <div class="row"><label>Middle exposure (s)</label><input id="hMid" type="number" step="0.1" min="0.05" value="2"></div>
+      <div class="row"><label>Frames</label><select id="hFrames"><option>3</option><option selected>5</option><option>7</option><option>9</option></select></div>
+      <div class="row"><label>EV step</label><select id="hEv"><option>1</option><option>1.5</option><option selected>2</option></select></div>
+      <table id="hTable"></table>
+    </div>
+    <div class="row"><label>Gap between shots (s)</label><input id="hGap" type="number" step="0.5" min="0.5" value="1.5"></div>
+    <div class="note">Choose "HDR bracket" on the Shoot tab, or use it with the intervalometer for an HDR timelapse.</div>
+    <div class="row"><label>Repeat every interval (HDR timelapse)</label><input id="hRepeat" type="checkbox"></div>
+  </div>
+</section>
+
+<!-- USB -->
+<section id="usb">
+  <div class="card soon">
+    <h2>Coming with USB control</h2>
+    <div class="note">These need the USB camera link (next firmware stages, Canon first):</div>
+    <ul class="note">
+      <li>Set shutter, ISO and aperture from the phone</li>
+      <li>Automatic holy-grail ramp (reads each frame's brightness)</li>
+      <li>HDR with any number of frames and EV steps, day or night</li>
+      <li>Focus stacking (autofocus lenses)</li>
+    </ul>
+  </div>
+</section>
+
+<!-- SETTINGS -->
+<section id="set">
+  <div class="card">
+    <h2>Shutter & focus</h2>
+    <div class="row"><label>Shutter pulse (ms)</label><input id="pulse" type="number" min="50" value="200"></div>
+    <div class="row"><label>Half-press focus before each shot</label><input id="preFocus" type="checkbox"></div>
+    <div class="row"><label>Focus time (ms)</label><input id="preFocusMs" type="number" min="50" value="300"></div>
+    <div class="row"><label>Wake camera before each shot</label><input id="wake" type="checkbox" checked></div>
+    <div class="row"><label>Minimum gap after exposure (s)</label><input id="minGap" type="number" step="0.5" min="0.5" value="2"></div>
+    <div class="note">The M50 with your cable-to-Bluetooth remote may need a longer pulse (300–500 ms).</div>
+  </div>
+  <div class="card">
+    <h2>Display</h2>
+    <div class="row"><label>Night mode (red)</label><input id="night" type="checkbox"></div>
+  </div>
+  <div class="card">
+    <h2>Device</h2>
+    <table id="devTable"></table>
+    <div class="two"><button class="btn" id="btnSend">Send settings</button><button class="btn" id="btnSync">Sync clock</button></div>
+  </div>
+  <div class="card"><h2>Log</h2><div id="log"></div></div>
+</section>
+</main>
+
+<script>
+'use strict';
+// ---------- helpers ----------
+const $ = id => document.getElementById(id);
+const num = id => parseFloat($(id).value);
+const log = m => { const l = $('log'); l.textContent = (new Date().toLocaleTimeString() + '  ' + m + '\n' + l.textContent).slice(0, 4000); };
+function fmtExp(s){ if(s==null||isNaN(s)) return '–'; if(s>=1) return (Math.round(s*10)/10)+' s'; return '1/'+Math.round(1/s); }
+function fmtDur(s){ if(!isFinite(s)||s<0) return '–'; s=Math.round(s); const h=Math.floor(s/3600), m=Math.floor(s%3600/60), x=s%60; return h? `${h}h ${m}m` : m? `${m}m ${x}s` : `${x}s`; }
+function fmtClock(d){ return d? d.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}) : '–'; }
+
+// ---------- saved settings ----------
+const FIELDS = ['mode','interval','frames','delay','shutterMode','bulb','rStart','rEnd','rBegin','rLen','rCurve','rStretch',
+  'sLat','sLon','sKind','hMethod','hAebShots','hAebHold','hMid','hFrames','hEv','hGap','hRepeat','pulse','preFocus','preFocusMs','wake','minGap','night'];
+function save(){ try{ const o={}; FIELDS.forEach(f=>{const e=$(f); o[f]= e.type==='checkbox'? e.checked : e.value;}); localStorage.setItem('hm', JSON.stringify(o)); }catch(e){} }
+function load(){ try{ const o=JSON.parse(localStorage.getItem('hm')||'{}'); FIELDS.forEach(f=>{ if(o[f]!==undefined){const e=$(f); if(e.type==='checkbox') e.checked=o[f]; else e.value=o[f];} }); }catch(e){} }
+
+// ---------- tabs ----------
+$('tabs').addEventListener('click', e=>{ const t=e.target.dataset.t; if(!t) return;
+  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('sel', b.dataset.t===t));
+  document.querySelectorAll('section').forEach(s=>s.classList.toggle('sel', s.id===t));
+  if(t==='tl') drawRamp(); if(t==='sun') sunTable(); });
+
+// ---------- ramp math (shared with firmware) ----------
+// exposure at time t (s since ramp start), log2 interpolation; S-curve = smoothstep
+function rampExp(t, cfg){ const L=cfg.len*60; let u=Math.min(1,Math.max(0,t/L)); if(cfg.curve==='s') u=u*u*(3-2*u);
+  const a=Math.log2(cfg.start), b=Math.log2(cfg.end); return Math.pow(2, a+(b-a)*u); }
+function rampCfg(){ return {start:num('rStart'), end:num('rEnd'), len:num('rLen'), curve:$('rCurve').value}; }
+function rampBeginDate(){ const v=$('rBegin').value; if(!v) return null; const [h,m]=v.split(':').map(Number); const d=new Date(); d.setHours(h,m,0,0); return d; }
+
+function drawRamp(){ const cv=$('rampCv'), g=cv.getContext('2d'); const W=cv.width, H=cv.height; g.clearRect(0,0,W,H);
+  const cfg=rampCfg(); if(!(cfg.start>0&&cfg.end>0&&cfg.len>0)) return;
+  const css=getComputedStyle(document.body); const acc=css.getPropertyValue('--acc'), dim=css.getPropertyValue('--dim'), line=css.getPropertyValue('--line');
+  const lo=Math.min(Math.log2(cfg.start),Math.log2(cfg.end))-0.5, hi=Math.max(Math.log2(cfg.start),Math.log2(cfg.end))+0.5;
+  const X=t=>30+(W-40)*t/(cfg.len*60), Y=e=>H-20-(H-35)*(Math.log2(e)-lo)/(hi-lo);
+  g.strokeStyle=line; g.lineWidth=1; g.font='11px system-ui'; g.fillStyle=dim;
+  for(let s=Math.ceil(lo); s<=Math.floor(hi); s++){ const y=Y(Math.pow(2,s)); g.beginPath(); g.moveTo(30,y); g.lineTo(W-10,y); g.stroke(); g.fillText(fmtExp(Math.pow(2,s)).replace(' s','s'),2,y+4); }
+  g.strokeStyle=acc; g.lineWidth=2.5; g.beginPath();
+  for(let i=0;i<=100;i++){ const t=cfg.len*60*i/100; const x=X(t), y=Y(rampExp(t,cfg)); i? g.lineTo(x,y) : g.moveTo(x,y); } g.stroke();
+  g.fillStyle=dim; g.fillText('0', 28, H-5); g.fillText(cfg.len+' min', W-50, H-5);
+  // interval check
+  const iv=num('interval'), gap=num('minGap'); const need=cfg.end+gap; let msg=`Exposure goes from ${fmtExp(cfg.start)} to ${fmtExp(cfg.end)} over ${cfg.len} min (${(Math.log2(cfg.end/cfg.start)).toFixed(1)} stops).`;
+  if(need>iv) msg += $('rStretch').checked ? ` The interval will stretch up to ${need.toFixed(1)} s near the end.` : ` ⚠ Interval ${iv}s is too short for ${fmtExp(cfg.end)} + ${gap}s gap.`;
+  const b=rampBeginDate(); if(b) msg+=` Ramp begins at ${fmtClock(b)}.`;
+  $('rampNote').textContent=msg; }
+
+// ---------- HDR ----------
+function hdrList(){ const mid=num('hMid'), n=parseInt($('hFrames').value), ev=parseFloat($('hEv').value); const out=[];
+  for(let i=0;i<n;i++){ out.push(mid*Math.pow(2,(i-(n-1)/2)*ev)); } return out; }
+function hdrTable(){ const l=hdrList(); $('hTable').innerHTML = l.map((e,i)=>`<tr><td>Frame ${i+1}</td><td>${fmtExp(e)}${e<1/30?' <span class="warn">too short</span>':''}</td></tr>`).join('');
+  const aeb=$('hMethod').value==='aeb'; $('hAeb').style.display=aeb?'':'none'; $('hBulb').style.display=aeb?'none':''; }
+
+// ---------- sun (NOAA-style) ----------
+function sunTimes(date, lat, lon){ const rad=Math.PI/180;
+  const d0=new Date(Date.UTC(date.getFullYear(),date.getMonth(),date.getDate(),12));
+  const J = d0/86400000 + 2440587.5; const n=Math.round(J-2451545.0+0.0008);
+  const Js=n - lon/360; const M=(357.5291+0.98560028*Js)%360; const C=1.9148*Math.sin(M*rad)+0.02*Math.sin(2*M*rad)+0.0003*Math.sin(3*M*rad);
+  const L=(M+C+180+102.9372)%360; const Jt=2451545.0+Js+0.0053*Math.sin(M*rad)-0.0069*Math.sin(2*L*rad);
+  const dec=Math.asin(Math.sin(L*rad)*Math.sin(23.4397*rad));
+  const at = h => { const c=(Math.sin(h*rad)-Math.sin(lat*rad)*Math.sin(dec))/(Math.cos(lat*rad)*Math.cos(dec)); if(c<-1||c>1) return null;
+    const w=Math.acos(c)/rad; const toDate=j=>new Date((j-2440587.5)*86400000); return {rise:toDate(Jt-w/360), set:toDate(Jt+w/360)}; };
+  return {noon:new Date((Jt-2440587.5)*86400000), sun:at(-0.833), golden:at(6), civil:at(-6), naut:at(-12), astro:at(-18)}; }
+function sunTable(){ const lat=num('sLat'), lon=num('sLon'); const dv=$('sDate').value; if(isNaN(lat)||isNaN(lon)||!dv){ $('sunTable').innerHTML='<tr><td class="note">Enter a location or tap "Use my location".</td><td></td></tr>'; return null; }
+  const [y,m,d]=dv.split('-').map(Number); const s=sunTimes(new Date(y,m-1,d),lat,lon);
+  const r=(n,o,k)=>`<tr><td>${n}</td><td>${o? fmtClock(o[k]):'–'}</td></tr>`;
+  $('sunTable').innerHTML = r('Astronomical dawn',s.astro,'rise')+r('Nautical dawn',s.naut,'rise')+r('Civil dawn',s.civil,'rise')+r('Sunrise',s.sun,'rise')+r('Golden hour ends',s.golden,'rise')
+    +r('Golden hour starts',s.golden,'set')+r('Sunset',s.sun,'set')+r('Civil dusk',s.civil,'set')+r('Nautical dusk',s.naut,'set')+r('Astronomical dusk',s.astro,'set');
+  return s; }
+$('btnGps').onclick=()=>{ if(!navigator.geolocation){ log('No GPS'); return; }
+  navigator.geolocation.getCurrentPosition(p=>{ $('sLat').value=p.coords.latitude.toFixed(4); $('sLon').value=p.coords.longitude.toFixed(4); save(); sunTable(); },
+    e=>{ $('planNote').textContent='Location not available: '+e.message; }, {enableHighAccuracy:true, timeout:15000}); };
+$('btnPlan').onclick=()=>{ const s=sunTable(); if(!s||!s.sun||!s.naut){ $('planNote').textContent='Need a location and date first.'; return; }
+  let begin, end;
+  if($('sKind').value==='dusk'){ begin=new Date(s.sun.set-15*60000); end=s.naut.set; $('rStart').value=0.25; $('rEnd').value=20; }
+  else { begin=s.naut.rise; end=new Date(s.sun.rise.getTime()+15*60000); $('rStart').value=20; $('rEnd').value=0.25; }
+  const len=Math.max(10,Math.round((end-begin)/60000));
+  $('rBegin').value=begin.toTimeString().slice(0,5); $('rLen').value=len; $('mode').value='ramp'; save(); drawRamp(); updateNotes();
+  $('planNote').textContent=`Ramp set from ${fmtClock(begin)} for ${len} min. Check start/end exposures for your lens and ISO on the Timelapse tab.`; };
+
+// ---------- notes ----------
+function updateNotes(){ const iv=num('interval'), fr=parseInt($('frames').value)||0; const bulbMode=$('shutterMode').value==='bulb';
+  $('rowBulb').style.display=bulbMode?'':'none';
+  const clip = fr? `${fr} frames ≈ ${fmtDur(fr*iv)} of shooting, ${(fr/24).toFixed(1)} s of video at 24 fps.` : 'No frame limit: runs until you press Stop.';
+  $('tlNote').textContent = clip + (bulbMode && num('bulb')+num('minGap')>iv ? ' ⚠ Interval too short for this exposure.' : '');
+  const m=$('mode').value;
+  $('modeNote').textContent = m==='interval' ? `Every ${iv}s, ${fr||'∞'} frames, ${bulbMode? 'bulb '+fmtExp(num('bulb')) : 'camera sets the exposure'}.`
+    : m==='ramp' ? `Bulb ramp ${fmtExp(num('rStart'))} → ${fmtExp(num('rEnd'))} over ${num('rLen')} min, every ${iv}s.`
+    : `HDR: ${$('hMethod').value==='aeb' ? 'camera AEB, '+$('hAebShots').value+' shots' : parseInt($('hFrames').value)+' bulb frames, ±'+$('hEv').value+' EV'}${$('hRepeat').checked?', repeating every '+iv+'s':''}.`; }
+
+// ---------- settings packet (protocol v1) ----------
+function packet(){ const b=rampBeginDate();
+  return { v:1, mode:$('mode').value, interval:num('interval'), frames:parseInt($('frames').value)||0, delay:num('delay'),
+    shutter:$('shutterMode').value, bulb:num('bulb'), pulse:parseInt($('pulse').value), minGap:num('minGap'),
+    focus:{pre:$('preFocus').checked, ms:parseInt($('preFocusMs').value), wake:$('wake').checked},
+    ramp:{start:num('rStart'), end:num('rEnd'), begin: b? Math.floor(b.getTime()/1000) : 0, len:num('rLen'), curve:$('rCurve').value, stretch:$('rStretch').checked},
+    hdr:{method:$('hMethod').value, aebShots:parseInt($('hAebShots').value), aebHold:parseInt($('hAebHold').value), list:hdrList(), gap:num('hGap'), repeat:$('hRepeat').checked} }; }
+
+// ---------- Bluetooth (Nordic UART) ----------
+const NUS='6e400001-b5a3-f393-e0a9-e50e24dcca9e', RX='6e400002-b5a3-f393-e0a9-e50e24dcca9e', TX='6e400003-b5a3-f393-e0a9-e50e24dcca9e';
+let dev=null, rxChar=null, demo=null, inbuf='';
+async function send(line){ if(demo){ demo.cmd(line); return; } if(!rxChar){ log('Not connected'); return false; }
+  const data=new TextEncoder().encode(line+'\n'); for(let i=0;i<data.length;i+=180){ await rxChar.writeValue(data.slice(i,i+180)); }
+  log('> '+line.slice(0,80)); return true; }
+function onLine(line){ line=line.trim(); if(!line) return; let m; try{ m=JSON.parse(line); }catch(e){ log('< '+line); return; }
+  if(m.t==='status') showStatus(m); else if(m.t==='info') showInfo(m); else log('< '+line); }
+function setConn(on, label){ $('connPill').textContent= on? label : 'offline'; $('connPill').classList.toggle('on', on); $('btnConnect').textContent = on? 'Disconnect' : 'Connect'; }
+$('btnConnect').onclick=async()=>{
+  if(dev||demo){ if(demo){ demo.stop(); demo=null; } if(dev&&dev.gatt.connected) dev.gatt.disconnect(); dev=null; rxChar=null; setConn(false); return; }
+  if(!navigator.bluetooth){ $('connNote').textContent='This browser has no Web Bluetooth. Use Chrome on Android, or Bluefy on iPhone.'; return; }
+  try{ dev=await navigator.bluetooth.requestDevice({filters:[{namePrefix:'Horizon'}], optionalServices:[NUS]});
+    dev.addEventListener('gattserverdisconnected', ()=>{ setConn(false); log('Disconnected'); rxChar=null; dev=null; });
+    const srv=await dev.gatt.connect(); const s=await srv.getPrimaryService(NUS);
+    rxChar=await s.getCharacteristic(RX); const tx=await s.getCharacteristic(TX); await tx.startNotifications();
+    tx.addEventListener('characteristicvaluechanged', e=>{ inbuf+=new TextDecoder().decode(e.target.value); let i; while((i=inbuf.indexOf('\n'))>=0){ onLine(inbuf.slice(0,i)); inbuf=inbuf.slice(i+1); } });
+    setConn(true, dev.name||'Horizon'); log('Connected'); await syncClock(); await send('INFO'); await send('GET');
+  }catch(e){ log('Connect failed: '+e.message); dev=null; setConn(false); } };
+async function syncClock(){ const t=Math.floor(Date.now()/1000), tz=-new Date().getTimezoneOffset(); return send(`TIME ${t} ${tz}`); }
+$('btnSync').onclick=syncClock;
+$('btnSend').onclick=()=>send('SET '+JSON.stringify(packet()));
+$('btnStart').onclick=async()=>{ save(); await send('SET '+JSON.stringify(packet())); await send('START'); };
+$('btnStop').onclick=()=>send('STOP');
+$('btnTest').onclick=()=>send('SHOT');
+$('btnFocus').onclick=()=>send('FOCUS');
+
+// ---------- status display ----------
+function showStatus(m){ const names={idle:'Idle',wait:'Waiting',run:'Running',expose:'Exposing',done:'Done',low:'Battery low'};
+  $('stState').textContent=names[m.state]||m.state; $('stFrame').textContent=`${m.frame||0} / ${m.frames||'∞'}`;
+  $('stExp').textContent= m.exp==null? 'camera' : fmtExp(m.exp); $('stNext').textContent= m.next!=null? fmtDur(m.next) : '–'; $('stLeft').textContent= m.left!=null? fmtDur(m.left) : '–';
+  $('stBar').style.width = m.frames? Math.min(100,100*m.frame/m.frames)+'%' : '0%';
+  if(m.pct!=null){ $('battPill').textContent=m.pct+'%'+(m.chg?' ⚡':''); } }
+function showInfo(m){ $('devTable').innerHTML = Object.entries(m).filter(([k])=>k!=='t').map(([k,v])=>`<tr><td>${k}</td><td>${v}</td></tr>`).join(''); }
+
+// ---------- demo device ----------
+function Demo(){ let cfg=packet(), st='idle', frame=0, t0=0, nextAt=0, timer=null, batt=87;
+  const emit=o=>setTimeout(()=>onLine(JSON.stringify(o)),30);
+  const exposure=now=>{ if(cfg.mode==='ramp'){ const b=cfg.ramp.begin? cfg.ramp.begin*1000 : t0; return rampExp(Math.max(0,(now-b)/1000*20), {start:cfg.ramp.start,end:cfg.ramp.end,len:cfg.ramp.len,curve:cfg.ramp.curve}); }
+    return cfg.shutter==='bulb'? cfg.bulb : null; };
+  const tick=()=>{ const now=Date.now(); if(st==='wait'&&now>=nextAt){ st='run'; }
+    if(st==='run'&&now>=nextAt){ frame++; const e=exposure(now); let iv=cfg.interval; if(e&&cfg.ramp.stretch) iv=Math.max(iv,e+cfg.minGap);
+      nextAt=now+iv*1000/20; if(cfg.frames&&frame>=cfg.frames){ st='done'; clearInterval(timer); } }
+    const e=exposure(now); emit({t:'status',state:st,frame,frames:cfg.frames,exp:e,next:Math.max(0,(nextAt-now)/1000*20),left:cfg.frames? (cfg.frames-frame)*cfg.interval : null,pct:batt}); };
+  this.cmd=line=>{ log('> '+line.slice(0,80)); const [c,...r]=line.split(' ');
+    if(c==='SET') cfg=JSON.parse(r.join(' ')); else if(c==='START'){ frame=0; t0=Date.now(); st='wait'; nextAt=Date.now()+cfg.delay*1000/20; clearInterval(timer); timer=setInterval(tick,250); }
+    else if(c==='STOP'){ st='idle'; clearInterval(timer); tick(); } else if(c==='SHOT'||c==='FOCUS'){ log('(demo) '+c.toLowerCase()); }
+    else if(c==='INFO') emit({t:'info',name:'Horizon Mini (demo)',fw:'demo',pins:'D9 shutter, D8 focus, D10 button, D5 LED'});
+    else if(c==='GET') tick(); };
+  this.stop=()=>clearInterval(timer); }
+$('btnDemo').onclick=()=>{ if(dev) return; if(demo){ demo.stop(); demo=null; setConn(false); return; } demo=new Demo(); setConn(true,'demo (20× speed)'); demo.cmd('INFO'); demo.cmd('GET'); };
+
+// ---------- init ----------
+document.addEventListener('input', e=>{ if(e.target.id==='night') document.body.classList.toggle('night', e.target.checked); save(); updateNotes(); drawRamp(); hdrTable(); if(['sLat','sLon','sDate'].includes(e.target.id)) sunTable(); });
+load(); if(!$('sDate').value){ const n=new Date(); $('sDate').value=`${n.getFullYear()}-${String(n.getMonth()+1).padStart(2,'0')}-${String(n.getDate()).padStart(2,'0')}`; }
+document.body.classList.toggle('night', $('night').checked);
+updateNotes(); hdrTable(); drawRamp(); sunTable();
+if('serviceWorker' in navigator){ navigator.serviceWorker.register('sw.js').catch(()=>{}); }
+</script>
+</body>
+</html>

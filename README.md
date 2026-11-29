@@ -1,0 +1,64 @@
+# Horizon Mini – phone app
+
+Installable, offline web app that controls the Horizon Mini dongle over Bluetooth.
+
+## Put it online (GitHub Pages)
+1. On GitHub, create a new repository, for example `horizon-mini`.
+2. Upload all files from this folder (`index.html`, `manifest.json`, `sw.js`, `icon-192.png`, `icon-512.png`, `README.md`).
+3. Repository **Settings → Pages → Source: Deploy from a branch → main / root → Save**.
+4. After a minute the app is at `https://sivimiron-prog.github.io/horizon-mini/`.
+5. Open it in **Chrome on Android**, menu **⋮ → Add to Home screen / Install app**. It then works offline.
+   (iPhone: use the free **Bluefy** browser, which supports Web Bluetooth.)
+
+## Try it without the dongle
+Tap **Demo mode** on the Shoot tab. A simulated dongle runs at 20× speed so you can test timelapse, bulb ramp and HDR settings.
+
+## What the app does (stage 1, cable)
+- Timelapse: interval, frames, start delay, camera-set or bulb exposure.
+- Bulb ramp: start/end exposure, start time, length, smooth S-curve or even; interval stretches automatically if the exposure gets too long.
+- Sun planner: sunrise/sunset and twilight times from the phone GPS (offline), fills in the ramp for you.
+- HDR by cable: camera AEB (any light) or bulb brackets (dusk/night), optional HDR timelapse.
+- Settings: shutter pulse length, half-press focus, wake pulse, minimum gap, red night mode.
+- USB tab: placeholder for stages 2–4 (shutter/ISO/aperture, auto holy-grail, USB HDR, focus stacking).
+
+## Bluetooth protocol v1 (for the firmware)
+Nordic UART service, device name starting with `Horizon`.
+- Service `6e400001-b5a3-f393-e0a9-e50e24dcca9e`
+- RX (phone → dongle, write) `6e400002-…`
+- TX (dongle → phone, notify) `6e400003-…`
+
+Text lines ending in `\n`.
+
+Phone → dongle:
+| Command | Meaning |
+|---|---|
+| `TIME <unix_seconds> <tz_offset_minutes>` | set the clock |
+| `SET <json>` | store settings (see below) |
+| `START` / `STOP` | run / stop the program |
+| `SHOT` | one test shot with current settings |
+| `FOCUS` | half-press pulse |
+| `GET` | ask for a status line |
+| `INFO` | ask for an info line |
+
+`SET` JSON:
+```json
+{"v":1,"mode":"interval|ramp|hdr","interval":10,"frames":300,"delay":5,
+ "shutter":"camera|bulb","bulb":1.0,"pulse":200,"minGap":2,
+ "focus":{"pre":false,"ms":300,"wake":true},
+ "ramp":{"start":0.25,"end":20,"begin":1764370800,"len":60,"curve":"s|lin","stretch":true},
+ "hdr":{"method":"aeb|bulb","aebShots":3,"aebHold":600,"list":[0.5,1,2,4,8],"gap":1.5,"repeat":false}}
+```
+Ramp exposure at t seconds after `begin`: `u = clamp(t/(len*60))`, S-curve `u = u*u*(3-2u)`,
+`exp = 2^(log2(start) + (log2(end)-log2(start))*u)`.
+
+Dongle → phone (one JSON per line):
+```json
+{"t":"status","state":"idle|wait|run|expose|done|low","frame":12,"frames":300,"exp":2.5,"next":4.1,"left":2880,"pct":78,"chg":false}
+{"t":"info","name":"Horizon Mini","fw":"1.0","batt":3.92}
+```
+
+## Pin plan (etched board v2)
+Shutter D9, focus D8, button D10, LED D5, charge-block D4, battery sense D3, boost EN D2.
+
+## Firmware
+Stage 1 firmware (cable control) is in [`firmware/`](firmware/). Flash `firmware/HorizonMini.ino.merged.bin` at 0x0 with https://espressif.github.io/esptool-js/ - see firmware/README.md.
