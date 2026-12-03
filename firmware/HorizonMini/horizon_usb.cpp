@@ -300,7 +300,15 @@ static bool openCam(uint8_t addr) {
 static void worker(void *) {
   for (;;) {
     linkState = WAIT;
-    while (!newAddr) vTaskDelay(pdMS_TO_TICKS(50));
+    uint32_t t0 = millis();
+    while (!newAddr) {
+      vTaskDelay(pdMS_TO_TICKS(50));
+      if (millis() - t0 > 1500) {                 // a camera plugged in before we started listening
+        t0 = millis();
+        uint8_t list[4]; int n = 0;
+        if (usb_host_device_addr_list_fill(4, list, &n) == ESP_OK && n > 0) newAddr = list[0];
+      }
+    }
     uint8_t a = newAddr; newAddr = 0; gone = false;
     vTaskDelay(pdMS_TO_TICKS(300));               // let the camera settle after enumeration
     bool ok = false;
@@ -354,6 +362,7 @@ void begin() {
 }
 
 Link link() { return linkState; }
+int devices() { usb_host_lib_info_t i; return (q && usb_host_lib_info(&i) == ESP_OK) ? i.num_devices : 0; }
 const char *model() { return modelStr; }
 const char *lastErr() { return errStr; }
 bool oldRelease() { return oldRel; }

@@ -34,7 +34,7 @@ const int PIN_BATT    = D3;
 const int PIN_BOOST   = D2;
 const gpio_num_t WAKE_GPIO = GPIO_NUM_9;   // = D10
 
-const char *FW_VERSION = "2.0-stage2";
+const char *FW_VERSION = "2.0.1-stage2";
 
 // ---------------- settings ----------------
 struct Settings {
@@ -260,6 +260,7 @@ void sendStatus() {
   d["trig"] = S.trig;
   if (usbOn) {
     d["cam"] = cam::model();
+    d["udev"] = cam::devices();
     if (cam::lastErr()[0]) d["uerr"] = cam::lastErr();
     int tv = cam::prop(cam::TV), av = cam::prop(cam::AV), iso = cam::prop(cam::ISO), md = cam::prop(cam::MODE);
     if (tv >= 0) d["tv"] = tv; if (av >= 0) d["av"] = av; if (iso >= 0) d["iso"] = iso; if (md >= 0) d["md"] = md;

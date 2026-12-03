@@ -433,7 +433,7 @@ function usbShow(m){ usbState=m.usb||'off';
   const st={off:'Off',wait:'Waiting for camera…',ok:'Connected'+(m.cam? ': '+m.cam:''),err:'Problem'};
   $('uState').textContent=st[usbState]||usbState;
   $('uNote').textContent= usbState==='err'? (m.uerr||'Unplug and replug the camera cable.')+' Unplug and replug the camera cable, camera on.'
-    : usbState==='wait'? 'Plug the camera in with the OTG cable and switch it on.' : usbState==='ok'? (m.oldrel? 'This camera only takes single shots over USB (no bulb).' : 'Ready.') : "Plug the camera's USB cable into Horizon Mini's USB-C (OTG cable), camera on, then turn USB control on.";
+    : usbState==='wait'? `Plug the camera in with the OTG cable and switch it on. USB devices seen: ${m.udev??0}${(m.udev??0)===0? ' (none yet)':''}.` : usbState==='ok'? (m.oldrel? 'This camera only takes single shots over USB (no bulb).' : 'Ready.') : "Plug the camera's USB cable into Horizon Mini's USB-C (OTG cable), camera on, then turn USB control on.";
   $('uOn').textContent= usbState==='off'? 'Turn on USB control' : 'Turn off USB control';
   $('uOn').classList.toggle('go', usbState==='off'); $('uOn').classList.toggle('stop', usbState!=='off');
   $('uTv').textContent=tvText(m.tv); $('uAv').textContent=avText(m.av); $('uIso').textContent=isoText(m.iso);
