@@ -11,6 +11,7 @@
 :root{--bg:#0c0e16;--card:#161a26;--line:#262c3d;--txt:#e8eaf2;--dim:#8a91a8;--acc:#ffaa3c;--ok:#4cd28a;--bad:#ff5a5a}
 body.night{--bg:#000;--card:#120000;--line:#2a0000;--txt:#ff4040;--dim:#a02020;--acc:#ff3030;--ok:#ff3030;--bad:#ff3030}
 *{box-sizing:border-box}
+button,.btn,nav,.chips,.timer,.big,label{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
 html,body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
 header{position:sticky;top:0;z-index:5;background:var(--bg);padding:10px 14px 6px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px}
 header h1{font-size:17px;margin:0;flex:1;letter-spacing:.3px}
@@ -365,7 +366,9 @@ let rm={kind:'', el:null, len:null, cd:null, at:0};
 const rmDelay=()=>{ const b=document.querySelector('#rmDelay .sel'); return b? parseFloat(b.dataset.v) : 0; };
 document.querySelectorAll('#rmDelay button').forEach(b=>b.onclick=()=>{ document.querySelectorAll('#rmDelay button').forEach(x=>x.classList.remove('sel')); b.classList.add('sel'); });
 document.querySelectorAll('#rmBulbQuick button').forEach(b=>b.onclick=()=>{ $('rmBulb').value=b.dataset.v; save(); });
-$('rmShoot').onclick=()=>send('SHOT '+rmDelay());
+const rs=$('rmShoot');
+rs.addEventListener('pointerdown', e=>{ e.preventDefault(); if(navigator.vibrate) navigator.vibrate(30); send('SHOT '+rmDelay()); });
+document.addEventListener('contextmenu', e=>{ if(e.target.closest('button')) e.preventDefault(); });
 $('rmBulbGo').onclick=()=>{ const s=num('rmBulb'); if(s>0) send(`BULB ${s} ${rmDelay()}`); };
 $('rmOpen').onclick=()=>{ if(rm.kind==='open') send('CLOSE'); else send('OPEN '+rmDelay()); };
 $('rmBurst').onclick=()=>send(`BURST ${parseInt($('rmBurstN').value)||1} ${num('rmBurstGap')||1}`);
