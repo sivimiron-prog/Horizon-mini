@@ -366,7 +366,26 @@ static int logHook(const char *fmt, va_list ap) {
   }
   return prevLog ? prevLog(fmt, ap) : n;
 }
-const char *logText() { return logRing; }
+// HPRT transition trace (1 ms sampling) to see connect -> reset -> enable -> ... timing
+struct TraceEv { uint32_t t; uint32_t v; };
+static TraceEv trace[48]; static volatile int traceN = 0; static uint32_t traceT0 = 0;
+static void tracer(void *) {
+  uint32_t last = 0xFFFFFFFF;
+  for (;;) {
+    uint32_t v = REG_READ(0x60080000 + 0x440) & 0x0006FD0F;  // conn, en, ovc, line state, power, speed (no W1C noise)
+    if (v != last && traceN < 48) { trace[traceN].t = millis() - traceT0; trace[traceN].v = v; traceN++; last = v; }
+    vTaskDelay(1);
+  }
+}
+static char logOut[2600];
+const char *logText() {
+  int k = snprintf(logOut, sizeof(logOut), "%s\nHPRT trace (ms:value):", logRing);
+  for (int i = 0; i < traceN && k < (int)sizeof(logOut) - 24; i++)
+    k += snprintf(logOut + k, sizeof(logOut) - k, " %lu:%05lx", (unsigned long)trace[i].t, (unsigned long)trace[i].v);
+  int n; usb_host_lib_info_t li;
+  if (usb_host_lib_info(&li) == ESP_OK) snprintf(logOut + k, sizeof(logOut) - k, "\nlib: devices %d clients %d", li.num_devices, li.num_clients);
+  return logOut;
+}
 uint32_t reg(int which) {
   switch (which) {
     case 0: return REG_READ(0x60080000 + 0x440);       // OTG HPRT: bit0 connected, bit2 enabled, bit12 port power
@@ -396,6 +415,8 @@ void begin() {
   usb_host_config_t hc = {};
   hc.skip_phy_setup = false;
   hc.intr_flags = ESP_INTR_FLAG_LEVEL1;
+  traceT0 = millis();
+  xTaskCreatePinnedToCore(tracer, "usbTrace", 2048, nullptr, 5, nullptr, 0);
   if (usb_host_install(&hc) != ESP_OK) { setErr("USB host install failed"); linkState = ERR; return; }
   xTaskCreatePinnedToCore(libTask, "usbLib", 4096, nullptr, 3, nullptr, 0);
 
