@@ -19,6 +19,7 @@
 #include "esp_log.h"
 #include "soc/rtc_cntl_reg.h"
 #include "soc/usb_wrap_reg.h"
+#include "soc/usb_serial_jtag_reg.h"
 
 namespace cam {
 
@@ -46,6 +47,7 @@ static usb_transfer_t *xin = nullptr, *xout = nullptr;
 static SemaphoreHandle_t doneSem = nullptr;
 static const int XIN_SIZE = 4096;
 
+int devices();
 static void setErr(const char *e) { strncpy(errStr, e, sizeof(errStr) - 1); }
 
 static void clientCb(const usb_host_client_event_msg_t *m, void *) {
@@ -303,9 +305,20 @@ static bool openCam(uint8_t addr) {
 static void worker(void *) {
   for (;;) {
     linkState = WAIT;
-    uint32_t t0 = millis();
+    uint32_t t0 = millis(), stuckSince = 0;
     while (!newAddr) {
       vTaskDelay(pdMS_TO_TICKS(50));
+      // connected but never enabled: power-cycle the port to force a fresh reset/enumeration
+      uint32_t h = REG_READ(0x60080000 + 0x440);
+      if ((h & 1) && !(h & 4) && devices() == 0) {
+        if (!stuckSince) stuckSince = millis();
+        else if (millis() - stuckSince > 3000) {
+          setErr("port retry");
+          usb_host_lib_set_root_port_power(false); vTaskDelay(pdMS_TO_TICKS(600));
+          usb_host_lib_set_root_port_power(true);
+          stuckSince = 0; vTaskDelay(pdMS_TO_TICKS(1500));
+        }
+      } else stuckSince = 0;
       if (millis() - t0 > 1500) {                 // a camera plugged in before we started listening
         t0 = millis();
         uint8_t list[4]; int n = 0;
@@ -359,6 +372,7 @@ uint32_t reg(int which) {
     case 0: return REG_READ(0x60080000 + 0x440);       // OTG HPRT: bit0 connected, bit2 enabled, bit12 port power
     case 1: return REG_READ(RTC_CNTL_USB_CONF_REG);    // bit20 sw phy select, bit19 1=OTG
     case 2: return REG_READ(USB_WRAP_OTG_CONF_REG);    // pad enable, pulls
+    case 3: return REG_READ(USB_SERIAL_JTAG_CONF0_REG); // laptop-USB unit: pull-up / pad enable
   }
   return 0;
 }
@@ -367,6 +381,12 @@ uint32_t reg(int which) {
 void begin() {
   if (q) return;
   prevLog = esp_log_set_vprintf(logHook);
+  // The laptop USB unit (USB-Serial-JTAG) keeps its D+ pull-up on by default, which makes the
+  // host see a phantom device. Switch its pull-up and pads off before the host takes the port.
+  REG_SET_BIT(USB_SERIAL_JTAG_CONF0_REG, USB_SERIAL_JTAG_PAD_PULL_OVERRIDE);
+  REG_CLR_BIT(USB_SERIAL_JTAG_CONF0_REG, USB_SERIAL_JTAG_DP_PULLUP | USB_SERIAL_JTAG_DM_PULLUP);
+  REG_CLR_BIT(USB_SERIAL_JTAG_CONF0_REG, USB_SERIAL_JTAG_USB_PAD_ENABLE);
+  delay(100);
   q = xQueueCreate(16, sizeof(Cmd));
   doneSem = xSemaphoreCreateBinary();
   dataMax = 96 * 1024;

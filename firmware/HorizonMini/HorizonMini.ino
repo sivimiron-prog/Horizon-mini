@@ -34,7 +34,7 @@ const int PIN_BATT    = D3;
 const int PIN_BOOST   = D2;
 const gpio_num_t WAKE_GPIO = GPIO_NUM_9;   // = D10
 
-const char *FW_VERSION = "2.0.3-stage2";
+const char *FW_VERSION = "2.0.4-stage2";
 
 // ---------------- settings ----------------
 struct Settings {
@@ -95,6 +95,7 @@ bool usbActive() { return usbOn && S.trig == "usb" && cam::link() == cam::READY;
 bool usbHeld = false;
 void usbStart() {
   if (usbOn) return;
+  Serial.flush(); Serial.end();                     // the USB port is about to become the camera host
   digitalWrite(PIN_BOOST, HIGH); delay(50);         // 5 V to the camera first
   digitalWrite(PIN_CHG, LOW);                       // then block charging (no loop through the charger)
   usbOn = true;
@@ -264,6 +265,7 @@ void sendStatus() {
     char hx[12]; snprintf(hx, sizeof(hx), "%08lx", (unsigned long)cam::reg(0)); d["hprt"] = hx;
     snprintf(hx, sizeof(hx), "%08lx", (unsigned long)cam::reg(1)); d["phy"] = hx;
     snprintf(hx, sizeof(hx), "%08lx", (unsigned long)cam::reg(2)); d["wrap"] = hx;
+    snprintf(hx, sizeof(hx), "%08lx", (unsigned long)cam::reg(3)); d["usj"] = hx;
     if (cam::lastErr()[0]) d["uerr"] = cam::lastErr();
     int tv = cam::prop(cam::TV), av = cam::prop(cam::AV), iso = cam::prop(cam::ISO), md = cam::prop(cam::MODE);
     if (tv >= 0) d["tv"] = tv; if (av >= 0) d["av"] = av; if (iso >= 0) d["iso"] = iso; if (md >= 0) d["md"] = md;
@@ -434,7 +436,7 @@ void loop() {
     else if (c >= 0 && rxLine.length() < 1024) rxLine += (char)c;
   }
   // USB serial also accepts the same commands (handy for testing)
-  if (Serial.available()) { String l = Serial.readStringUntil('\n'); handleLine(l); lastActivity = millis(); }
+  if (!usbOn && Serial.available()) { String l = Serial.readStringUntil('\n'); handleLine(l); lastActivity = millis(); }
 
   serviceSteps();
   serviceManual();

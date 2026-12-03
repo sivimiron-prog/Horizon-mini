@@ -442,7 +442,7 @@ function usbShow(m){ usbState=m.usb||'off';
   $('uOn').classList.toggle('go', usbState==='off'); $('uOn').classList.toggle('stop', usbState!=='off');
   $('uTv').textContent=tvText(m.tv); $('uAv').textContent=avText(m.av); $('uIso').textContent=isoText(m.iso);
   $('uMode').textContent= m.md==null? '–' : (MODES[m.md]||('mode '+m.md));
-  $('uDiag').textContent= m.hprt? `hprt ${m.hprt} · phy ${m.phy} · wrap ${m.wrap} · dev ${m.udev??0}` : '';
+  $('uDiag').textContent= m.hprt? `hprt ${m.hprt} · phy ${m.phy} · wrap ${m.wrap} · usj ${m.usj} · dev ${m.udev??0}${m.uerr? " · "+m.uerr:""}` : '';
   if(m.trig) document.querySelectorAll('#uTrig button').forEach(x=>x.classList.toggle('sel', x.dataset.v===m.trig)); }
 
 // ---------- status display ----------
