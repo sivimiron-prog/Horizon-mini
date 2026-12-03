@@ -11,7 +11,9 @@ namespace cam {
 
   void begin();                      // start the USB host (5 V boost must already be on)
   Link link();
-  int devices();                     // USB devices the host has enumerated (diagnostics)
+  int devices();
+  uint32_t reg(int which);           // raw USB registers (diagnostics)
+  const char *logText();             // recent ESP-IDF log text                     // USB devices the host has enumerated (diagnostics)
   const char *model();
   const char *lastErr();
   int prop(uint32_t code);           // current value code, -1 if unknown

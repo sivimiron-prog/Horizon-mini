@@ -16,6 +16,9 @@
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include <esp_heap_caps.h>
+#include "esp_log.h"
+#include "soc/rtc_cntl_reg.h"
+#include "soc/usb_wrap_reg.h"
 
 namespace cam {
 
@@ -333,9 +336,37 @@ static void worker(void *) {
   }
 }
 
+// ---------------- diagnostics ----------------
+static char logRing[1536]; static volatile int logLen = 0;
+static vprintf_like_t prevLog = nullptr;
+static int logHook(const char *fmt, va_list ap) {
+  char line[160];
+  va_list ap2; va_copy(ap2, ap);
+  int n = vsnprintf(line, sizeof(line), fmt, ap2); va_end(ap2);
+  if (n > 0) {
+    n = min(n, (int)sizeof(line) - 1);
+    if (logLen + n >= (int)sizeof(logRing)) {          // keep the newest text
+      int drop = logLen + n - sizeof(logRing) + 1;
+      memmove(logRing, logRing + drop, logLen - drop); logLen -= drop;
+    }
+    memcpy(logRing + logLen, line, n); logLen += n; logRing[logLen] = 0;
+  }
+  return prevLog ? prevLog(fmt, ap) : n;
+}
+const char *logText() { return logRing; }
+uint32_t reg(int which) {
+  switch (which) {
+    case 0: return REG_READ(0x60080000 + 0x440);       // OTG HPRT: bit0 connected, bit2 enabled, bit12 port power
+    case 1: return REG_READ(RTC_CNTL_USB_CONF_REG);    // bit20 sw phy select, bit19 1=OTG
+    case 2: return REG_READ(USB_WRAP_OTG_CONF_REG);    // pad enable, pulls
+  }
+  return 0;
+}
+
 // ---------------- public ----------------
 void begin() {
   if (q) return;
+  prevLog = esp_log_set_vprintf(logHook);
   q = xQueueCreate(16, sizeof(Cmd));
   doneSem = xSemaphoreCreateBinary();
   dataMax = 96 * 1024;

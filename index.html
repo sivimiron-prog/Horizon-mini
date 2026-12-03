@@ -210,6 +210,9 @@ table{width:100%;border-collapse:collapse;font-size:14px}td{padding:5px 2px;bord
     <div class="note" id="uNote">Plug the camera's USB cable into Horizon Mini's USB-C (OTG cable), camera on, then turn USB control on.</div>
     <button class="btn go" id="uOn">Turn on USB control</button>
     <div class="warn">While USB control is on, plug in only a camera, never a computer or charger. Turning it off restarts Horizon Mini.</div>
+    <div class="note" id="uDiag" style="font-family:ui-monospace,monospace;font-size:12px;margin-top:6px"></div>
+    <button class="btn" id="uLogBtn">Get USB log</button>
+    <pre class="note" id="uLog" style="white-space:pre-wrap;font-size:11px;max-height:160px;overflow:auto"></pre>
   </div>
   <div class="card">
     <h2>Shoot with</h2>
@@ -361,7 +364,7 @@ async function send(line){ if(demo){ demo.cmd(line); return; } if(!rxChar){ log(
   const data=new TextEncoder().encode(line+'\n'); for(let i=0;i<data.length;i+=180){ await rxChar.writeValue(data.slice(i,i+180)); }
   log('> '+line.slice(0,80)); return true; }
 function onLine(line){ line=line.trim(); if(!line) return; let m; try{ m=JSON.parse(line); }catch(e){ log('< '+line); return; }
-  if(m.t==='status') showStatus(m); else if(m.t==='info') showInfo(m); else log('< '+line); }
+  if(m.t==='status') showStatus(m); else if(m.t==='info') showInfo(m); else if(m.t==='log') $('uLog').textContent=m.text||'(empty)'; else log('< '+line); }
 function setConn(on, label){ $('connPill').textContent= on? label : 'offline'; $('connPill').classList.toggle('on', on); $('btnConnect').textContent = on? 'Disconnect' : 'Connect'; }
 $('btnConnect').onclick=async()=>{
   if(dev||demo){ if(demo){ demo.stop(); demo=null; } if(dev&&dev.gatt.connected) dev.gatt.disconnect(); dev=null; rxChar=null; setConn(false); return; }
@@ -428,6 +431,7 @@ try{ const t=localStorage.getItem('hmTrig'); if(t) document.querySelectorAll('#u
 $('uOn').onclick=()=>{ if(usbState==='off') send('USB 1'); else if(confirm('Turn USB control off? Horizon Mini restarts and reconnects.')) send('USB 0'); };
 document.querySelectorAll('.ub').forEach(b=>b.onclick=()=>send(`CAM ${b.dataset.p} ${b.dataset.s>0?'+':''}${b.dataset.s}`));
 $('uBulb').onclick=()=>send('CAM TV =0x0C');
+$('uLogBtn').onclick=()=>send('LOG');
 $('uShot').onclick=()=>{ if(trig()!=='usb'){ log('Tip: choose "Shoot with: USB" to fire over USB'); } send('SHOT 0'); };
 function usbShow(m){ usbState=m.usb||'off';
   const st={off:'Off',wait:'Waiting for camera…',ok:'Connected'+(m.cam? ': '+m.cam:''),err:'Problem'};
@@ -438,6 +442,7 @@ function usbShow(m){ usbState=m.usb||'off';
   $('uOn').classList.toggle('go', usbState==='off'); $('uOn').classList.toggle('stop', usbState!=='off');
   $('uTv').textContent=tvText(m.tv); $('uAv').textContent=avText(m.av); $('uIso').textContent=isoText(m.iso);
   $('uMode').textContent= m.md==null? '–' : (MODES[m.md]||('mode '+m.md));
+  $('uDiag').textContent= m.hprt? `hprt ${m.hprt} · phy ${m.phy} · wrap ${m.wrap} · dev ${m.udev??0}` : '';
   if(m.trig) document.querySelectorAll('#uTrig button').forEach(x=>x.classList.toggle('sel', x.dataset.v===m.trig)); }
 
 // ---------- status display ----------

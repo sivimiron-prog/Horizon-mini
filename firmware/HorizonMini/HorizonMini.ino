@@ -34,7 +34,7 @@ const int PIN_BATT    = D3;
 const int PIN_BOOST   = D2;
 const gpio_num_t WAKE_GPIO = GPIO_NUM_9;   // = D10
 
-const char *FW_VERSION = "2.0.2-stage2";
+const char *FW_VERSION = "2.0.3-stage2";
 
 // ---------------- settings ----------------
 struct Settings {
@@ -261,6 +261,9 @@ void sendStatus() {
   if (usbOn) {
     d["cam"] = cam::model();
     d["udev"] = cam::devices();
+    char hx[12]; snprintf(hx, sizeof(hx), "%08lx", (unsigned long)cam::reg(0)); d["hprt"] = hx;
+    snprintf(hx, sizeof(hx), "%08lx", (unsigned long)cam::reg(1)); d["phy"] = hx;
+    snprintf(hx, sizeof(hx), "%08lx", (unsigned long)cam::reg(2)); d["wrap"] = hx;
     if (cam::lastErr()[0]) d["uerr"] = cam::lastErr();
     int tv = cam::prop(cam::TV), av = cam::prop(cam::AV), iso = cam::prop(cam::ISO), md = cam::prop(cam::MODE);
     if (tv >= 0) d["tv"] = tv; if (av >= 0) d["av"] = av; if (iso >= 0) d["iso"] = iso; if (md >= 0) d["md"] = md;
@@ -340,6 +343,7 @@ void handleLine(String line) {
   else if (cmd == "TIME") { int s2 = arg.indexOf(' '); epochAtSync = (uint32_t)strtoul(arg.substring(0, s2 < 0 ? arg.length() : s2).c_str(), nullptr, 10); msAtSync = millis(); }
   else if (cmd == "GET") sendStatus();
   else if (cmd == "INFO") sendInfo();
+  else if (cmd == "LOG") { JsonDocument d; d["t"] = "log"; d["text"] = cam::logText(); String o; serializeJson(d, o); bleSend(o); }
   else if (cmd == "USB") {                           // USB 1 = camera control on, USB 0 = off (restarts)
     if (arg.toInt() == 1) usbStart(); else if (usbOn) { sendStatus(); usbStop(); }
     sendStatus(); }
