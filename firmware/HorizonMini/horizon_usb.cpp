@@ -305,20 +305,10 @@ static bool openCam(uint8_t addr) {
 static void worker(void *) {
   for (;;) {
     linkState = WAIT;
-    uint32_t t0 = millis(), stuckSince = 0;
+    uint32_t t0 = millis();
     while (!newAddr) {
       vTaskDelay(pdMS_TO_TICKS(50));
-      // connected but never enabled: power-cycle the port to force a fresh reset/enumeration
-      uint32_t h = REG_READ(0x60080000 + 0x440);
-      if ((h & 1) && !(h & 4) && devices() == 0) {
-        if (!stuckSince) stuckSince = millis();
-        else if (millis() - stuckSince > 3000) {
-          setErr("port retry");
-          usb_host_lib_set_root_port_power(false); vTaskDelay(pdMS_TO_TICKS(600));
-          usb_host_lib_set_root_port_power(true);
-          stuckSince = 0; vTaskDelay(pdMS_TO_TICKS(1500));
-        }
-      } else stuckSince = 0;
+
       if (millis() - t0 > 1500) {                 // a camera plugged in before we started listening
         t0 = millis();
         uint8_t list[4]; int n = 0;
@@ -377,13 +367,22 @@ static void tracer(void *) {
     vTaskDelay(1);
   }
 }
+static volatile uint16_t seenVid = 0, seenPid = 0; static volatile uint8_t seenMps = 0, seenCfgs = 0, seenCls = 0; static volatile int seenCount = 0;
+static bool enumFilter(const usb_device_desc_t *d, uint8_t *cfg) {
+  seenVid = d->idVendor; seenPid = d->idProduct; seenMps = d->bMaxPacketSize0;
+  seenCfgs = d->bNumConfigurations; seenCls = d->bDeviceClass; seenCount++;
+  *cfg = 1;
+  return true;
+}
 static char logOut[2600];
 const char *logText() {
   int k = snprintf(logOut, sizeof(logOut), "%s\nHPRT trace (ms:value):", logRing);
   for (int i = 0; i < traceN && k < (int)sizeof(logOut) - 24; i++)
     k += snprintf(logOut + k, sizeof(logOut) - k, " %lu:%05lx", (unsigned long)trace[i].t, (unsigned long)trace[i].v);
   int n; usb_host_lib_info_t li;
-  if (usb_host_lib_info(&li) == ESP_OK) snprintf(logOut + k, sizeof(logOut) - k, "\nlib: devices %d clients %d", li.num_devices, li.num_clients);
+  if (usb_host_lib_info(&li) == ESP_OK) k += snprintf(logOut + k, sizeof(logOut) - k, "\nlib: devices %d clients %d", li.num_devices, li.num_clients);
+  snprintf(logOut + k, sizeof(logOut) - k, "\ndevice desc reads: %d, last VID %04x PID %04x ep0 %u class %u configs %u",
+           seenCount, seenVid, seenPid, seenMps, seenCls, seenCfgs);
   return logOut;
 }
 uint32_t reg(int which) {
@@ -415,6 +414,7 @@ void begin() {
   usb_host_config_t hc = {};
   hc.skip_phy_setup = false;
   hc.intr_flags = ESP_INTR_FLAG_LEVEL1;
+  hc.enum_filter_cb = enumFilter;
   traceT0 = millis();
   xTaskCreatePinnedToCore(tracer, "usbTrace", 2048, nullptr, 5, nullptr, 0);
   if (usb_host_install(&hc) != ESP_OK) { setErr("USB host install failed"); linkState = ERR; return; }
