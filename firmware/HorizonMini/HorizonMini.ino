@@ -34,7 +34,7 @@ const int PIN_BATT    = D3;
 const int PIN_BOOST   = D2;
 const gpio_num_t WAKE_GPIO = GPIO_NUM_9;   // = D10
 
-const char *FW_VERSION = "2.0.1-stage2";
+const char *FW_VERSION = "2.0.2-stage2";
 
 // ---------------- settings ----------------
 struct Settings {

@@ -26,7 +26,7 @@ The USB camera control (stages 2–4) comes next. In this stage the 5 V boost al
 ## Option B: Arduino IDE
 1. Go to Boards Manager and install **esp32 by Espressif, version 4.0.0 or newer**. Version 3.x will not compile this sketch, because the Bluetooth library changed in 4.0.
 2. Go to Library Manager and install **ArduinoJson** (version 7).
-3. Set Board to **XIAO_ESP32S3**, open `HorizonMini/HorizonMini.ino`, and click Upload.
+3. Set Board to **XIAO_ESP32S3**, and in Tools set **USB Mode: Hardware CDC and JTAG** (needed for USB camera control) and **PSRAM: OPI PSRAM**, open `HorizonMini/HorizonMini.ino`, and click Upload.
 
 ## Bench test (before the camera)
 1. Open Serial Monitor at 115200 baud, set to "Newline". Type `INFO`; you should get a JSON line back.
