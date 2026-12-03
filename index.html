@@ -487,7 +487,8 @@ document.addEventListener('input', e=>{ if(e.target.id==='night') document.body.
 load(); if(!$('sDate').value){ const n=new Date(); $('sDate').value=`${n.getFullYear()}-${String(n.getMonth()+1).padStart(2,'0')}-${String(n.getDate()).padStart(2,'0')}`; }
 document.body.classList.toggle('night', $('night').checked);
 updateNotes(); hdrTable(); drawRamp(); sunTable();
-if('serviceWorker' in navigator){ navigator.serviceWorker.register('sw.js').catch(()=>{}); }
+if('serviceWorker' in navigator){ navigator.serviceWorker.register('sw.js').then(r=>r.update()).catch(()=>{});
+  let reloaded=false; navigator.serviceWorker.addEventListener('controllerchange',()=>{ if(!reloaded){ reloaded=true; location.reload(); } }); }
 </script>
 </body>
 </html>
