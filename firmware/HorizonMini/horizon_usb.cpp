@@ -1,0 +1,367 @@
+// Horizon Mini - USB camera control (Canon EOS over PTP), stage 2
+//
+// Same Canon commands as Lumen Ramp's Ptp.kt (proven on the 80D):
+//   OpenSession 0x1002, SetRemoteMode 0x9114(1), SetEventMode 0x9115(1),
+//   GetEvent 0x9116, SetPropValueEx 0x9110 [12, prop, value],
+//   RemoteReleaseOn 0x9128(3) / RemoteReleaseOff 0x9129(3), old bodies: RemoteRelease 0x910F.
+//
+// Three FreeRTOS tasks: USB library events, client events (runs transfer callbacks),
+// and the camera worker that runs PTP transactions one at a time from a queue.
+
+#include "horizon_usb.h"
+#include "usb/usb_host.h"
+#include "usb/usb_helpers.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "freertos/queue.h"
+#include "freertos/semphr.h"
+#include <esp_heap_caps.h>
+
+namespace cam {
+
+// ---------------- shared state ----------------
+static volatile Link linkState = OFF;
+static char modelStr[40] = "";
+static char errStr[48] = "";
+static volatile bool oldRel = false;
+
+struct PropSlot { uint32_t code; volatile int value; int list[64]; volatile int count; };
+static PropSlot slots[4] = { {AV, -1, {0}, 0}, {TV, -1, {0}, 0}, {ISO, -1, {0}, 0}, {MODE, -1, {0}, 0} };
+static PropSlot *slot(uint32_t code) { for (auto &s : slots) if (s.code == code) return &s; return nullptr; }
+
+struct Cmd { int op; uint32_t a; int32_t b; };
+static QueueHandle_t q = nullptr;
+
+// ---------------- USB plumbing ----------------
+static usb_host_client_handle_t client = nullptr;
+static usb_device_handle_t dev = nullptr;
+static volatile uint8_t newAddr = 0;
+static volatile bool gone = false;
+static uint8_t epIn = 0, epOut = 0, intfNum = 0;
+static uint16_t mpsOut = 64;
+static usb_transfer_t *xin = nullptr, *xout = nullptr;
+static SemaphoreHandle_t doneSem = nullptr;
+static const int XIN_SIZE = 4096;
+
+static void setErr(const char *e) { strncpy(errStr, e, sizeof(errStr) - 1); }
+
+static void clientCb(const usb_host_client_event_msg_t *m, void *) {
+  if (m->event == USB_HOST_CLIENT_EVENT_NEW_DEV) newAddr = m->new_dev.address;
+  else if (m->event == USB_HOST_CLIENT_EVENT_DEV_GONE) gone = true;
+}
+static void xferCb(usb_transfer_t *) { xSemaphoreGive(doneSem); }
+
+static void libTask(void *) {
+  for (;;) {
+    uint32_t flags = 0;
+    usb_host_lib_handle_events(portMAX_DELAY, &flags);
+    if (flags & USB_HOST_LIB_EVENT_FLAGS_NO_CLIENTS) usb_host_device_free_all();
+  }
+}
+static void clientTask(void *) { for (;;) usb_host_client_handle_events(client, portMAX_DELAY); }
+
+static bool xfer(usb_transfer_t *t, uint32_t toMs) {
+  xSemaphoreTake(doneSem, 0);
+  if (usb_host_transfer_submit(t) != ESP_OK) return false;
+  if (xSemaphoreTake(doneSem, pdMS_TO_TICKS(toMs)) != pdTRUE) {
+    usb_host_endpoint_halt(dev, t->bEndpointAddress);
+    usb_host_endpoint_flush(dev, t->bEndpointAddress);
+    usb_host_endpoint_clear(dev, t->bEndpointAddress);
+    xSemaphoreTake(doneSem, pdMS_TO_TICKS(500));
+    setErr("USB timeout");
+    return false;
+  }
+  if (t->status != USB_TRANSFER_STATUS_COMPLETED) { setErr("USB transfer error"); return false; }
+  return true;
+}
+
+static bool bulkOut(const uint8_t *d, int n) {
+  memcpy(xout->data_buffer, d, n);
+  xout->num_bytes = n;
+  xout->flags = (n % mpsOut == 0) ? USB_TRANSFER_FLAG_ZERO_PACK : 0;
+  return xfer(xout, 3000);
+}
+
+// byte stream over bulk IN (a container may span several transfers)
+static int rlen = 0, rpos = 0;
+static bool readBytes(uint8_t *dst, int n, uint32_t toMs) {
+  while (n > 0) {
+    if (rpos >= rlen) {
+      xin->num_bytes = XIN_SIZE;
+      if (!xfer(xin, toMs)) { rlen = rpos = 0; return false; }
+      rlen = xin->actual_num_bytes; rpos = 0;
+      continue;                                   // zero-length packets are skipped
+    }
+    int k = min(n, rlen - rpos);
+    if (dst) { memcpy(dst, xin->data_buffer + rpos, k); dst += k; }
+    rpos += k; n -= k;
+  }
+  return true;
+}
+
+// ---------------- PTP ----------------
+static inline void put16(uint8_t *p, uint16_t v) { p[0] = v; p[1] = v >> 8; }
+static inline void put32(uint8_t *p, uint32_t v) { p[0] = v; p[1] = v >> 8; p[2] = v >> 16; p[3] = v >> 24; }
+static inline uint16_t get16(const uint8_t *p) { return p[0] | (p[1] << 8); }
+static inline uint32_t get32(const uint8_t *p) { return p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t)p[3] << 24); }
+
+static uint32_t tid = 0;
+static uint8_t *dataBuf = nullptr;
+static int dataMax = 0, dataLen = 0;
+static int fails = 0;
+
+// one transaction: command, optional data out, optional data in, response. Returns response code or 0.
+static uint16_t txn(uint16_t op, const uint32_t *par, int np, const uint8_t *out = nullptr, int outLen = 0, uint32_t toMs = 4000) {
+  uint8_t c[32];
+  int len = 12 + 4 * np;
+  put32(c, len); put16(c + 4, 1); put16(c + 6, op); put32(c + 8, ++tid);
+  for (int i = 0; i < np; i++) put32(c + 12 + 4 * i, par[i]);
+  rlen = rpos = 0;
+  if (!bulkOut(c, len)) return 0;
+  if (out) {
+    uint8_t d[64];
+    int l = 12 + outLen;
+    put32(d, l); put16(d + 4, 2); put16(d + 6, op); put32(d + 8, tid);
+    memcpy(d + 12, out, outLen);
+    if (!bulkOut(d, l)) return 0;
+  }
+  dataLen = 0;
+  for (int guard = 0; guard < 4; guard++) {
+    uint8_t h[12];
+    if (!readBytes(h, 12, toMs)) return 0;
+    uint32_t L = get32(h); uint16_t type = get16(h + 4), code = get16(h + 6);
+    if (L < 12) { setErr("bad PTP header"); return 0; }
+    int body = L - 12;
+    if (type == 2) {                              // data phase
+      int keep = min(body, dataMax);
+      if (!readBytes(dataBuf, keep, toMs)) return 0;
+      if (body > keep && !readBytes(nullptr, body - keep, toMs)) return 0;
+      dataLen = keep;
+    } else if (type == 3) {                       // response
+      if (body > 0 && !readBytes(nullptr, body, toMs)) return 0;
+      return code;
+    } else if (body > 0 && !readBytes(nullptr, body, toMs)) return 0;
+  }
+  return 0;
+}
+static uint16_t txn1(uint16_t op, uint32_t p) { return txn(op, &p, 1); }
+
+static void parseEvents() {
+  int pos = 0;
+  while (pos + 8 <= dataLen) {
+    uint32_t size = get32(dataBuf + pos), type = get32(dataBuf + pos + 4);
+    if (size < 8 || type == 0 || pos + (int)size > dataLen) break;
+    if (type == 0xC189 && size >= 16) {           // property value changed
+      PropSlot *s = slot(get32(dataBuf + pos + 8));
+      if (s) s->value = (int)get32(dataBuf + pos + 12);
+    } else if (type == 0xC18A && size >= 20) {    // allowed values list
+      PropSlot *s = slot(get32(dataBuf + pos + 8));
+      uint32_t cnt = get32(dataBuf + pos + 16);
+      if (s && 20 + cnt * 4 <= size) {
+        int n = min((int)cnt, 64);
+        for (int i = 0; i < n; i++) s->list[i] = (int)get32(dataBuf + pos + 20 + 4 * i);
+        s->count = n;
+      }
+    }
+    pos += size;
+  }
+}
+
+static bool poll() {
+  uint16_t r = txn(0x9116, nullptr, 0);
+  if (r != 0x2001) return false;
+  parseEvents();
+  return true;
+}
+
+static uint16_t setProp(uint32_t prop, uint32_t value) {
+  uint8_t p[12]; put32(p, 12); put32(p + 4, prop); put32(p + 8, value);
+  return txn(0x9110, nullptr, 0, p, 12);
+}
+
+// default 1/3-stop ladders when the camera has not sent its list yet
+static int ladderNext(uint32_t prop, int cur, int dir) {
+  static const int iso[] = {0x48, 0x4B, 0x4D, 0x50, 0x53, 0x55, 0x58, 0x5B, 0x5D, 0x60, 0x63,
+                            0x65, 0x68, 0x6B, 0x6D, 0x70, 0x73, 0x75, 0x78, 0x7B, 0x7D, 0x80};
+  if (prop == ISO) {
+    int n = sizeof(iso) / sizeof(iso[0]), i = 0;
+    while (i < n && iso[i] < cur) i++;
+    i = constrain(i + dir, 0, n - 1);
+    return iso[i];
+  }
+  int lo = prop == TV ? 0x10 : 0x08, hi = prop == TV ? 0x98 : 0x58;
+  int lad[64], n = 0, c = lo, k = 0;
+  while (c <= hi && n < 64) { lad[n++] = c; c += (k % 3 == 1) ? 2 : 3; k++; }
+  int i = 0;
+  while (i < n && lad[i] < cur) i++;
+  i = constrain(i + dir, 0, n - 1);
+  return lad[i];
+}
+
+// steps > 0 = brighter picture (longer shutter, wider aperture, higher ISO)
+static void stepProp(uint32_t prop, int steps) {
+  PropSlot *s = slot(prop);
+  if (!s || s->value < 0) return;
+  int dir = (prop == ISO) ? (steps > 0 ? 1 : -1) : (steps > 0 ? -1 : 1);   // codes go down = brighter for Tv/Av
+  int cur = s->value, next = cur;
+  for (int k = 0; k < abs(steps); k++) {
+    if (s->count > 1) {
+      int idx = -1;
+      for (int i = 0; i < s->count; i++) if (s->list[i] == next) { idx = i; break; }
+      if (idx < 0) { next = ladderNext(prop, next, dir); continue; }
+      // lists are not always sorted, so pick the nearest code in the wanted direction
+      int best = -1;
+      for (int i = 0; i < s->count; i++) {
+        int v = s->list[i];
+        if (prop == TV && v == BULB_CODE) continue;             // Bulb only on purpose, not by stepping
+        if (prop == ISO && v == 0) continue;                     // skip Auto ISO
+        if ((dir > 0 && v > next) || (dir < 0 && v < next))
+          if (best < 0 || abs(v - next) < abs(best - next)) best = v;
+      }
+      if (best >= 0) next = best;
+    } else next = ladderNext(prop, next, dir);
+  }
+  if (next != cur && setProp(prop, next) == 0x2001) s->value = next;
+}
+
+static bool held = false;
+static void doCmd(const Cmd &c) {
+  if (c.op == OP_REL_ON) {
+    if (oldRel) { txn(0x910F, nullptr, 0); return; }
+    uint16_t r = txn1(0x9128, 3);
+    if (r == 0x2001) { held = true; return; }
+    if (r == 0x2019) { setErr("camera busy"); return; }
+    if (txn(0x910F, nullptr, 0) == 0x2001) oldRel = true;      // older bodies such as the 40D
+    else setErr("release refused");
+  } else if (c.op == OP_REL_OFF) {
+    if (held) { txn1(0x9129, 3); held = false; }
+  } else if (c.op == OP_SET) {
+    PropSlot *s = slot(c.a);
+    if (setProp(c.a, (uint32_t)c.b) == 0x2001 && s) s->value = c.b;
+  } else if (c.op == OP_STEP) {
+    stepProp(c.a, c.b);
+  }
+}
+
+// ---------------- device open / close ----------------
+static void closeCam() {
+  if (dev) {
+    usb_host_interface_release(client, dev, intfNum);
+    usb_host_device_close(client, dev);
+    dev = nullptr;
+  }
+  held = false;
+  for (auto &s : slots) { s.value = -1; s.count = 0; }
+  modelStr[0] = 0;
+}
+
+static bool openCam(uint8_t addr) {
+  if (usb_host_device_open(client, addr, &dev) != ESP_OK) { setErr("open failed"); dev = nullptr; return false; }
+  usb_device_info_t info;
+  if (usb_host_device_info(dev, &info) == ESP_OK && info.str_desc_product) {
+    int n = (info.str_desc_product->bLength - 2) / 2, k = 0;
+    for (int i = 0; i < n && k < (int)sizeof(modelStr) - 1; i++) {
+      uint16_t ch = info.str_desc_product->wData[i];
+      modelStr[k++] = (ch < 128 && ch >= 32) ? (char)ch : '?';
+    }
+    modelStr[k] = 0;
+  }
+  const usb_config_desc_t *cfg;
+  if (usb_host_get_active_config_descriptor(dev, &cfg) != ESP_OK) { setErr("no config"); return false; }
+  bool found = false;
+  for (int inum = 0; inum < cfg->bNumInterfaces && !found; inum++) {
+    int off = 0;
+    const usb_intf_desc_t *intf = usb_parse_interface_descriptor(cfg, inum, 0, &off);
+    if (!intf || intf->bInterfaceClass != USB_CLASS_STILL_IMAGE) continue;
+    epIn = epOut = 0;
+    for (int e = 0; e < intf->bNumEndpoints; e++) {
+      int eoff = off;
+      const usb_ep_desc_t *ep = usb_parse_endpoint_descriptor_by_index(intf, e, cfg->wTotalLength, &eoff);
+      if (!ep || USB_EP_DESC_GET_XFERTYPE(ep) != USB_TRANSFER_TYPE_BULK) continue;
+      if (USB_EP_DESC_GET_EP_DIR(ep)) epIn = ep->bEndpointAddress;
+      else { epOut = ep->bEndpointAddress; mpsOut = USB_EP_DESC_GET_MPS(ep); }
+    }
+    if (epIn && epOut) { intfNum = intf->bInterfaceNumber; found = true; }
+  }
+  if (!found) { setErr("not a PTP camera"); return false; }
+  if (usb_host_interface_claim(client, dev, intfNum, 0) != ESP_OK) { setErr("claim failed"); return false; }
+  xin->device_handle = dev;  xin->bEndpointAddress = epIn;
+  xout->device_handle = dev; xout->bEndpointAddress = epOut;
+
+  tid = 0;
+  uint16_t r = txn1(0x1002, 1);                   // OpenSession
+  if (r != 0x2001 && r != 0x201E) { setErr("OpenSession failed"); return false; }
+  txn1(0x9114, 1);                                // SetRemoteMode
+  txn1(0x9115, 1);                                // SetEventMode
+  for (int i = 0; i < 3; i++) poll();             // first events carry all current values
+  return true;
+}
+
+static void worker(void *) {
+  for (;;) {
+    linkState = WAIT;
+    while (!newAddr) vTaskDelay(pdMS_TO_TICKS(50));
+    uint8_t a = newAddr; newAddr = 0; gone = false;
+    vTaskDelay(pdMS_TO_TICKS(300));               // let the camera settle after enumeration
+    bool ok = false;
+    for (int attempt = 0; attempt < 3 && !ok && !gone; attempt++) {
+      ok = openCam(a);
+      if (!ok) { closeCam(); vTaskDelay(pdMS_TO_TICKS(1500)); }
+    }
+    if (!ok) { linkState = ERR; while (!gone && !newAddr) vTaskDelay(pdMS_TO_TICKS(100)); continue; }
+    linkState = READY; errStr[0] = 0; fails = 0;
+    uint32_t lastPoll = millis();
+    while (!gone && fails < 4) {
+      Cmd c;
+      if (xQueueReceive(q, &c, pdMS_TO_TICKS(40)) == pdTRUE) doCmd(c);
+      else if (millis() - lastPoll > 500) {
+        lastPoll = millis();
+        if (poll()) fails = 0; else fails++;
+      }
+    }
+    if (!gone) setErr("camera stopped answering");
+    closeCam();
+    xQueueReset(q);
+  }
+}
+
+// ---------------- public ----------------
+void begin() {
+  if (q) return;
+  q = xQueueCreate(16, sizeof(Cmd));
+  doneSem = xSemaphoreCreateBinary();
+  dataMax = 96 * 1024;
+  dataBuf = (uint8_t *)heap_caps_malloc(dataMax, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (!dataBuf) { dataMax = 48 * 1024; dataBuf = (uint8_t *)malloc(dataMax); }
+
+  usb_host_config_t hc = {};
+  hc.skip_phy_setup = false;
+  hc.intr_flags = ESP_INTR_FLAG_LEVEL1;
+  if (usb_host_install(&hc) != ESP_OK) { setErr("USB host install failed"); linkState = ERR; return; }
+  xTaskCreatePinnedToCore(libTask, "usbLib", 4096, nullptr, 3, nullptr, 0);
+
+  usb_host_client_config_t cc = {};
+  cc.is_synchronous = false;
+  cc.max_num_event_msg = 5;
+  cc.async.client_event_callback = clientCb;
+  if (usb_host_client_register(&cc, &client) != ESP_OK) { setErr("USB client failed"); linkState = ERR; return; }
+  usb_host_transfer_alloc(XIN_SIZE, 0, &xin);
+  usb_host_transfer_alloc(512, 0, &xout);
+  xin->callback = xferCb; xout->callback = xferCb;
+  xTaskCreatePinnedToCore(clientTask, "usbCli", 4096, nullptr, 3, nullptr, 0);
+  xTaskCreatePinnedToCore(worker, "camPtp", 6144, nullptr, 2, nullptr, 1);
+  linkState = WAIT;
+}
+
+Link link() { return linkState; }
+const char *model() { return modelStr; }
+const char *lastErr() { return errStr; }
+bool oldRelease() { return oldRel; }
+int prop(uint32_t code) { PropSlot *s = slot(code); return s ? s->value : -1; }
+bool post(int op, uint32_t a, int32_t b) {
+  if (!q || linkState != READY) return false;
+  Cmd c{op, a, b};
+  return xQueueSend(q, &c, 0) == pdTRUE;
+}
+
+}  // namespace cam

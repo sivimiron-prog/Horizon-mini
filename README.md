@@ -69,3 +69,14 @@ Shutter D9, focus D8, button D10, LED D5, charge-block D4, battery sense D3, boo
 Stage 1 firmware (cable control) is in [`firmware/`](firmware/). Flash `firmware/HorizonMini.ino.merged.bin` at 0x0 with https://espressif.github.io/esptool-js/ - see firmware/README.md.
 
 Remote status extras: `mk` (shot|bulb|open|burst|focus), `cd` self-timer seconds left, `el` seconds the shutter has been open, `len` bulb length, `bn` burst shots left.
+
+## Stage 2: USB camera control (firmware 2.0)
+| Command | Meaning |
+|---|---|
+| `USB 1` / `USB 0` | camera USB control on (5 V boost on, charging blocked) / off (restarts) |
+| `CAM TV|AV|ISO +n` / `-n` | step exposure, + = brighter, in the camera's own steps |
+| `CAM TV|AV|ISO =code` | set a raw Canon code (e.g. `CAM TV =0x0C` = Bulb) |
+| `SET {"trig":"usb"}` | shoot over USB instead of the cable (falls back to the cable if no camera) |
+| `SET {"focus":{"hold":true}}` | cable: hold focus during the shutter press, like Canon's remote |
+
+Status extras: `usb` (off|wait|ok|err), `cam` (model), `tv`, `av`, `iso`, `md` (Canon codes), `trig`, `uerr`, `oldrel`.

@@ -1,6 +1,6 @@
-# Horizon Mini firmware, stage 1 (cable control)
+# Horizon Mini firmware (cable + USB camera control)
 
-Board: Seeed XIAO ESP32S3. Version: 1.1-stage1 (adds the Remote tab commands: SHOT with self-timer, BULB, OPEN/CLOSE, BURST, FOCUS ON/OFF).
+Board: Seeed XIAO ESP32S3. Version: 2.0-stage2 adds USB camera control (Canon EOS over PTP: shutter, aperture, ISO, shooting and bulb over USB). Earlier: 1.1-stage1 (adds the Remote tab commands: SHOT with self-timer, BULB, OPEN/CLOSE, BURST, FOCUS ON/OFF).
 
 This stage covers the 2.5 mm cable: intervalometer, bulb ramping, cable HDR (AEB or bulb brackets), test shot and focus. It also includes Bluetooth to the Horizon Mini web app, the button, the LED, battery reading and sleep.
 The USB camera control (stages 2–4) comes next. In this stage the 5 V boost always stays OFF.
@@ -44,3 +44,9 @@ The USB camera control (stages 2–4) comes next. In this stage the 5 V boost al
 - **Low battery:** the shoot stops below 3.30 V and resumes normal operation once the battery is above 3.60 V.
 
 The sketch also accepts every Bluetooth command over USB serial (TIME, SET, START, STOP, SHOT, BULB, OPEN, CLOSE, BURST, FOCUS, GET, INFO).
+
+## USB camera control (2.0)
+- Needs a USB-C OTG to camera cable (Mini-USB for the 80D and 6D).
+- App, USB tab: Turn on USB control, then plug the camera in and switch it on.
+- While USB control is on, the XIAO's USB-C is a host: plug in only a camera, never a computer or charger.
+- To flash again: turn USB control off first (it restarts), or hold B and tap R.

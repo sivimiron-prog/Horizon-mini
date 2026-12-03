@@ -49,6 +49,8 @@ table{width:100%;border-collapse:collapse;font-size:14px}td{padding:5px 2px;bord
 .chips button.sel{border-color:var(--acc);color:var(--acc)}
 .timer{font-size:42px;font-weight:700;text-align:center;font-variant-numeric:tabular-nums;margin:4px 0}
 .btn.open{background:var(--bad);color:#fff}
+.ub{min-width:44px;padding:8px 0;font-size:18px;font-weight:700;background:var(--bg);color:var(--txt);border:1px solid var(--line);border-radius:9px}
+#uTv,#uAv,#uIso{display:inline-block;min-width:74px;text-align:center}
 </style>
 </head>
 <body>
@@ -202,15 +204,32 @@ table{width:100%;border-collapse:collapse;font-size:14px}td{padding:5px 2px;bord
 
 <!-- USB -->
 <section id="usb">
+  <div class="card">
+    <h2>Camera over USB</h2>
+    <div class="big" id="uState" style="font-size:22px">Off</div>
+    <div class="note" id="uNote">Plug the camera's USB cable into Horizon Mini's USB-C (OTG cable), camera on, then turn USB control on.</div>
+    <button class="btn go" id="uOn">Turn on USB control</button>
+    <div class="warn">While USB control is on, plug in only a camera, never a computer or charger. Turning it off restarts Horizon Mini.</div>
+  </div>
+  <div class="card">
+    <h2>Shoot with</h2>
+    <div class="chips" id="uTrig"><button data-v="cable" class="sel">Cable</button><button data-v="usb">USB</button></div>
+    <div class="note">USB: every shot (Remote, timelapse, ramp, HDR) goes over USB, and bulb exposures set the camera to Bulb by themselves. If the camera isn't linked, the cable is used.</div>
+  </div>
+  <div class="card">
+    <h2>Exposure</h2>
+    <table>
+      <tr><td>Shutter</td><td><button class="ub" data-p="TV" data-s="-1">−</button> <b id="uTv">–</b> <button class="ub" data-p="TV" data-s="1">+</button></td></tr>
+      <tr><td>Aperture</td><td><button class="ub" data-p="AV" data-s="-1">−</button> <b id="uAv">–</b> <button class="ub" data-p="AV" data-s="1">+</button></td></tr>
+      <tr><td>ISO</td><td><button class="ub" data-p="ISO" data-s="-1">−</button> <b id="uIso">–</b> <button class="ub" data-p="ISO" data-s="1">+</button></td></tr>
+      <tr><td>Mode</td><td><b id="uMode">–</b></td></tr>
+    </table>
+    <div class="note">− darker, + brighter, in the camera's steps. Mode dial on M for full control.</div>
+    <div class="two"><button class="btn" id="uBulb">Shutter to Bulb</button><button class="btn go" id="uShot">Take photo</button></div>
+  </div>
   <div class="card soon">
-    <h2>Coming with USB control</h2>
-    <div class="note">These need the USB camera link (next firmware stages, Canon first):</div>
-    <ul class="note">
-      <li>Set shutter, ISO and aperture from the phone</li>
-      <li>Automatic holy-grail ramp (reads each frame's brightness)</li>
-      <li>HDR with any number of frames and EV steps, day or night</li>
-      <li>Focus stacking (autofocus lenses)</li>
-    </ul>
+    <h2>Coming next</h2>
+    <ul class="note"><li>Automatic holy-grail ramp (reads each frame's brightness)</li><li>USB HDR with any number of frames</li><li>Focus stacking (autofocus lenses)</li></ul>
   </div>
 </section>
 
@@ -222,6 +241,7 @@ table{width:100%;border-collapse:collapse;font-size:14px}td{padding:5px 2px;bord
     <div class="row"><label>Half-press focus before each shot</label><input id="preFocus" type="checkbox"></div>
     <div class="row"><label>Focus time (ms)</label><input id="preFocusMs" type="number" min="50" value="300"></div>
     <div class="row"><label>Wake camera before each shot</label><input id="wake" type="checkbox" checked></div>
+    <div class="row"><label>Hold focus during the shutter press (like Canon's remote)</label><input id="focusHold" type="checkbox"></div>
     <div class="row"><label>Minimum gap after exposure (s)</label><input id="minGap" type="number" step="0.5" min="0.5" value="2"></div>
     <div class="note">The M50 with your cable-to-Bluetooth remote may need a longer pulse (300–500 ms).</div>
   </div>
@@ -249,7 +269,7 @@ function fmtDur(s){ if(!isFinite(s)||s<0) return '–'; s=Math.round(s); const h
 function fmtClock(d){ return d? d.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}) : '–'; }
 
 // ---------- saved settings ----------
-const FIELDS = ['rmBulb','rmBurstN','rmBurstGap','mode','interval','frames','delay','shutterMode','bulb','rStart','rEnd','rBegin','rLen','rCurve','rStretch',
+const FIELDS = ['focusHold','rmBulb','rmBurstN','rmBurstGap','mode','interval','frames','delay','shutterMode','bulb','rStart','rEnd','rBegin','rLen','rCurve','rStretch',
   'sLat','sLon','sKind','hMethod','hAebShots','hAebHold','hMid','hFrames','hEv','hGap','hRepeat','pulse','preFocus','preFocusMs','wake','minGap','night'];
 function save(){ try{ const o={}; FIELDS.forEach(f=>{const e=$(f); o[f]= e.type==='checkbox'? e.checked : e.value;}); localStorage.setItem('hm', JSON.stringify(o)); }catch(e){} }
 function load(){ try{ const o=JSON.parse(localStorage.getItem('hm')||'{}'); FIELDS.forEach(f=>{ if(o[f]!==undefined){const e=$(f); if(e.type==='checkbox') e.checked=o[f]; else e.value=o[f];} }); }catch(e){} }
@@ -330,7 +350,7 @@ function updateNotes(){ const iv=num('interval'), fr=parseInt($('frames').value)
 function packet(){ const b=rampBeginDate();
   return { v:1, mode:$('mode').value, interval:num('interval'), frames:parseInt($('frames').value)||0, delay:num('delay'),
     shutter:$('shutterMode').value, bulb:num('bulb'), pulse:parseInt($('pulse').value), minGap:num('minGap'),
-    focus:{pre:$('preFocus').checked, ms:parseInt($('preFocusMs').value), wake:$('wake').checked},
+    focus:{pre:$('preFocus').checked, ms:parseInt($('preFocusMs').value), wake:$('wake').checked, hold:$('focusHold').checked}, trig:trig(),
     ramp:{start:num('rStart'), end:num('rEnd'), begin: b? Math.floor(b.getTime()/1000) : 0, len:num('rLen'), curve:$('rCurve').value, stretch:$('rStretch').checked},
     hdr:{method:$('hMethod').value, aebShots:parseInt($('hAebShots').value), aebHold:parseInt($('hAebHold').value), list:hdrList(), gap:num('hGap'), repeat:$('hRepeat').checked} }; }
 
@@ -391,8 +411,37 @@ function rmTick(){ const t=$('rmTimer'), n=$('rmNote'), dt=(performance.now()-rm
   t.textContent= rm.kind==='focus' ? 'Focus' : (rm.kind==='burst' ? `${rm.bn} left` : '…'); n.textContent= rm.kind==='focus' ? 'Half-press held' : ''; }
 setInterval(()=>{ if(rm.kind) rmTick(); }, 200);
 
+// ---------- USB camera ----------
+const ISO_C=[0x48,0x4B,0x4D,0x50,0x53,0x55,0x58,0x5B,0x5D,0x60,0x63,0x65,0x68,0x6B,0x6D,0x70,0x73,0x75,0x78,0x7B,0x7D,0x80,0x88];
+const ISO_V=[100,125,160,200,250,320,400,500,640,800,1000,1250,1600,2000,2500,3200,4000,5000,6400,8000,10000,12800,25600];
+const FST=[1.0,1.1,1.2,1.4,1.6,1.8,2.0,2.2,2.5,2.8,3.2,3.5,4.0,4.5,5.0,5.6,6.3,7.1,8.0,9.0,10,11,13,14,16,18,20,22,25,29,32];
+const DEN=[4,5,6,8,10,13,15,20,25,30,40,50,60,80,100,125,160,200,250,320,400,500,640,800,1000,1250,1600,2000,2500,3200,4000,5000,6400,8000];
+const near=(arr,x)=>arr.reduce((a,b)=>Math.abs(Math.log(b/x))<Math.abs(Math.log(a/x))?b:a);
+function tvText(c){ if(c==null) return '–'; if(c===0x0C) return 'Bulb'; const t=Math.pow(2,(0x38-c)/8); if(t>=0.28) return (t>=10? t.toFixed(0) : t.toFixed(1))+'"'; return '1/'+near(DEN,1/t); }
+function avText(c){ if(c==null) return '–'; if(c===0xFFFFFFFF||c===0) return '—'; const f=near(FST,Math.pow(2,(c-8)/16)); return 'f/'+(f<10? f.toFixed(1) : f.toFixed(0)); }
+function isoText(c){ if(c==null) return '–'; if(c===0) return 'Auto'; const i=ISO_C.indexOf(c); return i>=0? ISO_V[i]+'' : 'code '+c; }
+const MODES={0:'P',1:'Tv',2:'Av',3:'M',4:'B',22:'Scene',19:'Auto',20:'Auto',55:'Fv'};
+let usbState='off';
+function trig(){ const b=document.querySelector('#uTrig .sel'); return b? b.dataset.v : 'cable'; }
+document.querySelectorAll('#uTrig button').forEach(b=>b.onclick=()=>{ document.querySelectorAll('#uTrig button').forEach(x=>x.classList.remove('sel')); b.classList.add('sel'); try{localStorage.setItem('hmTrig',b.dataset.v);}catch(e){} send('SET '+JSON.stringify({trig:b.dataset.v})); });
+try{ const t=localStorage.getItem('hmTrig'); if(t) document.querySelectorAll('#uTrig button').forEach(x=>x.classList.toggle('sel', x.dataset.v===t)); }catch(e){}
+$('uOn').onclick=()=>{ if(usbState==='off') send('USB 1'); else if(confirm('Turn USB control off? Horizon Mini restarts and reconnects.')) send('USB 0'); };
+document.querySelectorAll('.ub').forEach(b=>b.onclick=()=>send(`CAM ${b.dataset.p} ${b.dataset.s>0?'+':''}${b.dataset.s}`));
+$('uBulb').onclick=()=>send('CAM TV =0x0C');
+$('uShot').onclick=()=>{ if(trig()!=='usb'){ log('Tip: choose "Shoot with: USB" to fire over USB'); } send('SHOT 0'); };
+function usbShow(m){ usbState=m.usb||'off';
+  const st={off:'Off',wait:'Waiting for camera…',ok:'Connected'+(m.cam? ': '+m.cam:''),err:'Problem'};
+  $('uState').textContent=st[usbState]||usbState;
+  $('uNote').textContent= usbState==='err'? (m.uerr||'Unplug and replug the camera cable.')+' Unplug and replug the camera cable, camera on.'
+    : usbState==='wait'? 'Plug the camera in with the OTG cable and switch it on.' : usbState==='ok'? (m.oldrel? 'This camera only takes single shots over USB (no bulb).' : 'Ready.') : "Plug the camera's USB cable into Horizon Mini's USB-C (OTG cable), camera on, then turn USB control on.";
+  $('uOn').textContent= usbState==='off'? 'Turn on USB control' : 'Turn off USB control';
+  $('uOn').classList.toggle('go', usbState==='off'); $('uOn').classList.toggle('stop', usbState!=='off');
+  $('uTv').textContent=tvText(m.tv); $('uAv').textContent=avText(m.av); $('uIso').textContent=isoText(m.iso);
+  $('uMode').textContent= m.md==null? '–' : (MODES[m.md]||('mode '+m.md));
+  if(m.trig) document.querySelectorAll('#uTrig button').forEach(x=>x.classList.toggle('sel', x.dataset.v===m.trig)); }
+
 // ---------- status display ----------
-function showStatus(m){ const names={idle:'Idle',wait:'Waiting',run:'Running',expose:'Exposing',done:'Done',low:'Battery low',remote:'Remote'}; rmShow(m);
+function showStatus(m){ const names={idle:'Idle',wait:'Waiting',run:'Running',expose:'Exposing',done:'Done',low:'Battery low',remote:'Remote'}; rmShow(m); usbShow(m);
   $('stState').textContent=names[m.state]||m.state; $('stFrame').textContent=`${m.frame||0} / ${m.frames||'∞'}`;
   $('stExp').textContent= m.exp==null? 'camera' : fmtExp(m.exp); $('stNext').textContent= m.next!=null? fmtDur(m.next) : '–'; $('stLeft').textContent= m.left!=null? fmtDur(m.left) : '–';
   $('stBar').style.width = m.frames? Math.min(100,100*m.frame/m.frames)+'%' : '0%';
@@ -400,7 +449,7 @@ function showStatus(m){ const names={idle:'Idle',wait:'Waiting',run:'Running',ex
 function showInfo(m){ $('devTable').innerHTML = Object.entries(m).filter(([k])=>k!=='t').map(([k,v])=>`<tr><td>${k}</td><td>${v}</td></tr>`).join(''); }
 
 // ---------- demo device ----------
-function Demo(){ let cfg=packet(), st='idle', frame=0, t0=0, nextAt=0, timer=null, batt=87, man=null, mt=null;
+function Demo(){ let dusb='off', dcam={TV:0x60,AV:0x30,ISO:0x48}; let cfg=packet(), st='idle', frame=0, t0=0, nextAt=0, timer=null, batt=87, man=null, mt=null;
   const manual=(c,r)=>{ const now=Date.now(), a=parseFloat(r[0]), b=parseFloat(r[1]);
     if(c==='CLOSE'||(c==='FOCUS'&&r[0]==='OFF')){ man=null; }
     else if(c==='FOCUS'){ man= r[0]==='ON'? {k:'focus', start:now, len:null} : null; }
@@ -409,7 +458,7 @@ function Demo(){ let cfg=packet(), st='idle', frame=0, t0=0, nextAt=0, timer=nul
     else if(c==='OPEN'){ man={k:'open', start:now+(a||0)*1000, len:null}; }
     else if(c==='BURST'){ man={k:'burst', start:now, len:0.3, n:a, gap:b||1}; }
     clearInterval(mt); if(man) mt=setInterval(mtick,250); mtick(); };
-  const mtick=()=>{ const now=Date.now(); const o={t:'status',state:'idle',frame,frames:cfg.frames,pct:batt};
+  const mtick=()=>{ const now=Date.now(); const o={t:'status',state:'idle',frame,frames:cfg.frames,pct:batt,usb:dusb,cam:dusb==='ok'?'Canon EOS 80D (demo)':undefined,tv:dusb==='ok'?dcam.TV:undefined,av:dusb==='ok'?dcam.AV:undefined,iso:dusb==='ok'?dcam.ISO:undefined,md:dusb==='ok'?3:undefined,trig:cfg.trig};
     if(man){ if(man.len!=null && now>man.start+man.len*1000){ if(man.k==='burst'&&man.n>1){ man.n--; man.start=now+man.gap*1000; } else man=null; } }
     if(man){ o.state= now>=man.start? 'expose':'remote'; o.mk=man.k; if(now<man.start) o.cd=(man.start-now)/1000; else { o.el=(now-man.start)/1000; if(man.k!=='open'&&man.len) o.len=man.len; }
       if(man.k==='burst') o.bn=man.n-1; if(man.k==='focus'){ o.state='remote'; delete o.el; } }
@@ -421,11 +470,13 @@ function Demo(){ let cfg=packet(), st='idle', frame=0, t0=0, nextAt=0, timer=nul
   const tick=()=>{ const now=Date.now(); if(st==='wait'&&now>=nextAt){ st='run'; }
     if(st==='run'&&now>=nextAt){ frame++; const e=exposure(now); let iv=cfg.interval; if(e&&cfg.ramp.stretch) iv=Math.max(iv,e+cfg.minGap);
       nextAt=now+iv*1000/20; if(cfg.frames&&frame>=cfg.frames){ st='done'; clearInterval(timer); } }
-    const e=exposure(now); emit({t:'status',state:st,frame,frames:cfg.frames,exp:e,next:Math.max(0,(nextAt-now)/1000*20),left:cfg.frames? (cfg.frames-frame)*cfg.interval : null,pct:batt}); };
+    const e=exposure(now); emit({t:'status',state:st,frame,frames:cfg.frames,exp:e,next:Math.max(0,(nextAt-now)/1000*20),left:cfg.frames? (cfg.frames-frame)*cfg.interval : null,pct:batt, usb:dusb, cam: dusb==='ok'?'Canon EOS 80D (demo)':undefined, tv: dusb==='ok'?dcam.TV:undefined, av: dusb==='ok'?dcam.AV:undefined, iso: dusb==='ok'?dcam.ISO:undefined, md: dusb==='ok'?3:undefined, trig:cfg.trig}); };
   this.cmd=line=>{ log('> '+line.slice(0,80)); const [c,...r]=line.split(' ');
-    if(c==='SET') cfg=JSON.parse(r.join(' ')); else if(c==='START'){ frame=0; t0=Date.now(); st='wait'; nextAt=Date.now()+cfg.delay*1000/20; clearInterval(timer); timer=setInterval(tick,250); }
+    if(c==='SET') cfg=Object.assign({},cfg,JSON.parse(r.join(' '))); else if(c==='START'){ frame=0; t0=Date.now(); st='wait'; nextAt=Date.now()+cfg.delay*1000/20; clearInterval(timer); timer=setInterval(tick,250); }
     else if(c==='STOP'){ st='idle'; man=null; clearInterval(timer); tick(); }
     else if(['SHOT','BULB','OPEN','CLOSE','BURST','FOCUS'].includes(c)){ manual(c, r); }
+    else if(c==='USB'){ dusb= r[0]==='1'? 'ok':'off'; tick(); }
+    else if(c==='CAM'){ const k=r[0], v=r[1]; if(v&&v[0]==='='){ dcam[k]=parseInt(v.slice(1)); } else { const s=parseInt(v); dcam[k]+= k==='ISO'? 3*s : -3*s; } tick(); }
     else if(c==='INFO') emit({t:'info',name:'Horizon Mini (demo)',fw:'demo',pins:'D9 shutter, D8 focus, D10 button, D5 LED'});
     else if(c==='GET') tick(); };
   this.stop=()=>{ clearInterval(timer); clearInterval(mt); }; }

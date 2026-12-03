@@ -22,6 +22,7 @@
 #include <driver/gpio.h>
 #include <driver/rtc_io.h>
 #include <math.h>
+#include "horizon_usb.h"
 
 // ---------------- pins ----------------
 const int PIN_SHUTTER = D9;
@@ -33,7 +34,7 @@ const int PIN_BATT    = D3;
 const int PIN_BOOST   = D2;
 const gpio_num_t WAKE_GPIO = GPIO_NUM_9;   // = D10
 
-const char *FW_VERSION = "1.1-stage1";
+const char *FW_VERSION = "2.0-stage2";
 
 // ---------------- settings ----------------
 struct Settings {
@@ -47,6 +48,8 @@ struct Settings {
   float minGap = 2;                  // s after an exposure
   bool  focusPre = false; int focusMs = 300; bool wake = true;
   float rStart = 0.25, rEnd = 20; uint32_t rBegin = 0; float rLen = 60; String rCurve = "s"; bool rStretch = true;
+  String trig = "cable";              // cable | usb (USB falls back to the cable if no camera is linked)
+  bool focusHold = false;              // Canon-remote style: hold focus during the shutter press (cable)
   String hMethod = "aeb"; int aebShots = 3; int aebHold = 600; float hList[9]; int hCount = 0; float hGap = 1.5; bool hRepeat = false;
 } S;
 
@@ -86,7 +89,31 @@ struct Step { bool shutter; bool focus; uint32_t holdMs; };
 Step steps[40]; int stepCount = 0, stepIdx = -1; uint32_t stepT0 = 0;
 float lastExposure = NAN;
 
-void lines(bool sh, bool fo) { digitalWrite(PIN_SHUTTER, sh); digitalWrite(PIN_FOCUS, fo); }
+// ---------------- USB camera link ----------------
+bool usbOn = false;
+bool usbActive() { return usbOn && S.trig == "usb" && cam::link() == cam::READY; }
+bool usbHeld = false;
+void usbStart() {
+  if (usbOn) return;
+  digitalWrite(PIN_BOOST, HIGH); delay(50);         // 5 V to the camera first
+  digitalWrite(PIN_CHG, LOW);                       // then block charging (no loop through the charger)
+  usbOn = true;
+  cam::begin();
+}
+void usbStop() {                                     // clean way back to normal USB: restart
+  digitalWrite(PIN_CHG, HIGH); digitalWrite(PIN_BOOST, LOW);
+  delay(100); ESP.restart();
+}
+
+void lines(bool sh, bool fo) {
+  if (usbActive() || usbHeld) {                      // shutter goes over USB, cable lines stay off
+    digitalWrite(PIN_SHUTTER, LOW); digitalWrite(PIN_FOCUS, LOW);
+    if (sh && !usbHeld) { cam::post(cam::OP_REL_ON); usbHeld = true; }
+    else if (!sh && usbHeld) { cam::post(cam::OP_REL_OFF); usbHeld = false; }
+    return;
+  }
+  digitalWrite(PIN_SHUTTER, sh); digitalWrite(PIN_FOCUS, fo);
+}
 void addStep(bool sh, bool fo, uint32_t ms) { if (stepCount < 40) steps[stepCount++] = {sh, fo, ms}; }
 bool busy() { return stepIdx >= 0; }
 uint32_t exposeStartMs = 0, exposeLenMs = 0;     // current shutter-closed step (for live timers)
@@ -106,11 +133,18 @@ void abortSteps() { stepIdx = -1; stepCount = 0; lines(false, false); }
 
 // wake / half-press before the exposure, then the exposure itself
 void addPreamble() {
+  if (usbActive()) return;               // no wake/half-press needed over USB
   if (S.focusPre) addStep(false, true, S.focusMs);
   else if (S.wake) { addStep(false, true, 150); addStep(false, false, 250); }
 }
 void addExposure(float seconds) {        // seconds <= 0 -> camera-set exposure (pulse)
-  bool f = S.focusPre;                   // keep focus held during the shot if pre-focus is used
+  bool f = S.focusPre || S.focusHold;    // keep focus held during the shot (pre-focus or Canon-remote style)
+  if (usbActive()) {
+    if (seconds > 0 && cam::prop(cam::TV) != cam::BULB_CODE) cam::post(cam::OP_SET, cam::TV, cam::BULB_CODE);  // timed by Horizon: camera to Bulb
+    if (seconds > 0) addStep(true, false, (uint32_t)(seconds * 1000.0f + 0.5f));
+    else addStep(true, false, max(S.pulse, 300));
+    return;
+  }
   if (seconds > 0) addStep(true, f, (uint32_t)(seconds * 1000.0f + 0.5f));
   else addStep(true, f, S.pulse);
 }
@@ -221,6 +255,16 @@ void sendStatus() {
     if (S.frames) d["left"] = (S.frames - frame) * S.interval;
   }
   float v = battVolts(); d["pct"] = battPercent(v); d["v"] = v;
+  const char *ln[] = {"off", "wait", "ok", "err"};
+  d["usb"] = usbOn ? ln[cam::link()] : "off";
+  d["trig"] = S.trig;
+  if (usbOn) {
+    d["cam"] = cam::model();
+    if (cam::lastErr()[0]) d["uerr"] = cam::lastErr();
+    int tv = cam::prop(cam::TV), av = cam::prop(cam::AV), iso = cam::prop(cam::ISO), md = cam::prop(cam::MODE);
+    if (tv >= 0) d["tv"] = tv; if (av >= 0) d["av"] = av; if (iso >= 0) d["iso"] = iso; if (md >= 0) d["md"] = md;
+    if (cam::oldRelease()) d["oldrel"] = true;
+  }
   String out; serializeJson(d, out); bleSend(out);
 }
 void sendInfo() {
@@ -239,12 +283,28 @@ void applyJson(JsonDocument &j) {
   S.rLen = j["ramp"]["len"] | S.rLen; S.rCurve = j["ramp"]["curve"] | S.rCurve; S.rStretch = j["ramp"]["stretch"] | S.rStretch;
   S.hMethod = j["hdr"]["method"] | S.hMethod; S.aebShots = j["hdr"]["aebShots"] | S.aebShots; S.aebHold = j["hdr"]["aebHold"] | S.aebHold;
   S.hGap = j["hdr"]["gap"] | S.hGap; S.hRepeat = j["hdr"]["repeat"] | S.hRepeat;
+  S.trig = j["trig"] | S.trig; S.focusHold = j["focus"]["hold"] | S.focusHold;
   if (j["hdr"]["list"].is<JsonArray>()) { S.hCount = 0; for (float e : j["hdr"]["list"].as<JsonArray>()) if (S.hCount < 9) S.hList[S.hCount++] = e; }
   // sanity limits
   S.interval = max(S.interval, 0.5f); S.pulse = constrain(S.pulse, 30, 2000); S.minGap = max(S.minGap, 0.3f);
   S.rStart = max(S.rStart, 0.01f); S.rEnd = max(S.rEnd, 0.01f); S.rLen = max(S.rLen, 1.0f);
 }
-void saveSettings(const String &json) { prefs.putString("cfg", json); }
+// merge a partial SET into the saved settings, so a small SET (e.g. {"trig":"usb"}) keeps the rest
+void mergeJson(JsonVariant dst, JsonVariantConst src) {
+  if (src.is<JsonObjectConst>() && dst.is<JsonObject>()) {
+    for (JsonPairConst kv : src.as<JsonObjectConst>()) {
+      if (kv.value().is<JsonObjectConst>() && dst[kv.key()].is<JsonObject>()) mergeJson(dst[kv.key()], kv.value());
+      else dst[kv.key()] = kv.value();
+    }
+  }
+}
+void saveSettings(const String &json) {
+  JsonDocument old, add;
+  if (deserializeJson(old, prefs.getString("cfg", "{}")) || !old.is<JsonObject>()) old.to<JsonObject>();
+  if (deserializeJson(add, json)) return;
+  mergeJson(old.as<JsonVariant>(), add.as<JsonVariantConst>());
+  String out; serializeJson(old, out); prefs.putString("cfg", out);
+}
 void loadSettings() {
   String js = prefs.getString("cfg", "");
   if (js.length()) { JsonDocument j; if (!deserializeJson(j, js)) applyJson(j); }
@@ -279,6 +339,17 @@ void handleLine(String line) {
   else if (cmd == "TIME") { int s2 = arg.indexOf(' '); epochAtSync = (uint32_t)strtoul(arg.substring(0, s2 < 0 ? arg.length() : s2).c_str(), nullptr, 10); msAtSync = millis(); }
   else if (cmd == "GET") sendStatus();
   else if (cmd == "INFO") sendInfo();
+  else if (cmd == "USB") {                           // USB 1 = camera control on, USB 0 = off (restarts)
+    if (arg.toInt() == 1) usbStart(); else if (usbOn) { sendStatus(); usbStop(); }
+    sendStatus(); }
+  else if (cmd == "CAM") {                           // CAM TV|AV|ISO +n | -n | =code
+    int s2 = arg.indexOf(' '); String what = arg.substring(0, s2 < 0 ? arg.length() : s2); what.toUpperCase();
+    String v = s2 < 0 ? "" : arg.substring(s2 + 1); v.trim();
+    uint32_t pc = what == "TV" ? cam::TV : what == "AV" ? cam::AV : what == "ISO" ? cam::ISO : 0;
+    if (pc && v.length()) {
+      if (v[0] == '=') cam::post(cam::OP_SET, pc, (int32_t)strtol(v.c_str() + 1, nullptr, 0));
+      else cam::post(cam::OP_STEP, pc, v.toInt());
+    } }
 }
 
 // ---------------- button + LED ----------------
@@ -287,7 +358,7 @@ uint32_t ledUntil = 0; uint32_t lastBeat = 0; uint32_t lastActivity = 0;
 void flash(uint32_t ms) { digitalWrite(PIN_LED, HIGH); ledUntil = millis() + ms; }
 
 void goToSleep() {
-  abortSteps(); digitalWrite(PIN_LED, LOW); digitalWrite(PIN_BOOST, LOW);
+  abortSteps(); digitalWrite(PIN_LED, LOW); digitalWrite(PIN_BOOST, LOW); digitalWrite(PIN_CHG, HIGH);
   pinMode(PIN_CHG, INPUT);            // 100k pull-up keeps charging enabled while asleep
   for (int i = 0; i < 3; i++) { digitalWrite(PIN_LED, HIGH); delay(80); digitalWrite(PIN_LED, LOW); delay(120); }
   while (digitalRead(PIN_BUTTON) == LOW) delay(10);   // wait for release
@@ -336,7 +407,7 @@ void setup() {
   if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT0) rtc_gpio_deinit(WAKE_GPIO);
   pinMode(PIN_SHUTTER, OUTPUT); pinMode(PIN_FOCUS, OUTPUT); lines(false, false);
   pinMode(PIN_LED, OUTPUT); digitalWrite(PIN_LED, LOW);
-  pinMode(PIN_BOOST, OUTPUT); digitalWrite(PIN_BOOST, LOW);          // camera USB power off in stage 1
+  pinMode(PIN_BOOST, OUTPUT); digitalWrite(PIN_BOOST, LOW);          // camera USB power off until "USB 1"
   pinMode(PIN_CHG, OUTPUT); digitalWrite(PIN_CHG, HIGH);             // normal charging
   pinMode(PIN_BUTTON, INPUT_PULLUP); delay(5);
   if (digitalRead(PIN_BUTTON) == LOW) { btnWasDown = true; btnDownAt = millis(); ignoreRelease = true; }
@@ -368,7 +439,7 @@ void loop() {
 
   uint32_t now = millis();
   if (bleConnected && now - lastStatus > (mKind ? 500UL : 1000UL)) { lastStatus = now; sendStatus(); }
-  if (state == WAITING || state == RUNNING || busy() || mKind) lastActivity = now;
+  if (state == WAITING || state == RUNNING || busy() || mKind || usbOn) lastActivity = now;
   // battery protection
   static uint32_t lastBattCheck = 0;
   if (now - lastBattCheck > 10000) { lastBattCheck = now; float v = battVolts(); if (v > 2.5 && v < 3.30 && state != LOWBATT) { stopProgram(); state = LOWBATT; }
