@@ -240,6 +240,15 @@ static void doCmd(const Cmd &c) {
     else setErr("release refused");
   } else if (c.op == OP_REL_OFF) {
     if (held) { txn1(0x9129, 3); held = false; }
+  } else if (c.op == OP_BULB) {
+    // 80D-style bodies: Bulb is its own mode (B), not a shutter speed in M
+    PropSlot *m = slot(MODE), *t = slot(TV);
+    if (c.b) {                                    // to Bulb
+      if (m && m->value != 4 && setProp(MODE, 4) == 0x2001) m->value = 4;
+      else if (t && setProp(TV, BULB_CODE) == 0x2001) t->value = BULB_CODE;
+    } else {                                      // back to Manual
+      if (m && m->value == 4 && setProp(MODE, 3) == 0x2001) m->value = 3;
+    }
   } else if (c.op == OP_SET) {
     PropSlot *s = slot(c.a);
     if (setProp(c.a, (uint32_t)c.b) == 0x2001 && s) s->value = c.b;

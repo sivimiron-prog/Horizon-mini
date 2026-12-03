@@ -34,7 +34,7 @@ const int PIN_BATT    = D3;
 const int PIN_BOOST   = D2;
 const gpio_num_t WAKE_GPIO = GPIO_NUM_9;   // = D10
 
-const char *FW_VERSION = "2.0.6-stage2";
+const char *FW_VERSION = "2.0.7-stage2";
 
 // ---------------- settings ----------------
 struct Settings {
@@ -141,7 +141,7 @@ void addPreamble() {
 void addExposure(float seconds) {        // seconds <= 0 -> camera-set exposure (pulse)
   bool f = S.focusPre || S.focusHold;    // keep focus held during the shot (pre-focus or Canon-remote style)
   if (usbActive()) {
-    if (seconds > 0 && cam::prop(cam::TV) != cam::BULB_CODE) cam::post(cam::OP_SET, cam::TV, cam::BULB_CODE);  // timed by Horizon: camera to Bulb
+    if (seconds > 0 && cam::prop(cam::MODE) != 4 && cam::prop(cam::TV) != cam::BULB_CODE) cam::post(cam::OP_BULB, 0, 1);  // timed by Horizon: camera to Bulb (B mode)
     if (seconds > 0) addStep(true, false, (uint32_t)(seconds * 1000.0f + 0.5f));
     else addStep(true, false, max(S.pulse, 300));
     return;
@@ -353,7 +353,9 @@ void handleLine(String line) {
     int s2 = arg.indexOf(' '); String what = arg.substring(0, s2 < 0 ? arg.length() : s2); what.toUpperCase();
     String v = s2 < 0 ? "" : arg.substring(s2 + 1); v.trim();
     uint32_t pc = what == "TV" ? cam::TV : what == "AV" ? cam::AV : what == "ISO" ? cam::ISO : 0;
-    if (pc && v.length()) {
+    if (what == "BULB") cam::post(cam::OP_BULB, 0, 1);
+    else if (what == "M") cam::post(cam::OP_BULB, 0, 0);
+    else if (pc && v.length()) {
       if (v[0] == '=') cam::post(cam::OP_SET, pc, (int32_t)strtol(v.c_str() + 1, nullptr, 0));
       else cam::post(cam::OP_STEP, pc, v.toInt());
     } }
