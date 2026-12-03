@@ -80,3 +80,13 @@ Remote status extras: `mk` (shot|bulb|open|burst|focus), `cd` self-timer seconds
 | `SET {"focus":{"hold":true}}` | cable: hold focus during the shutter press, like Canon's remote |
 
 Status extras: `usb` (off|wait|ok|err), `cam` (model), `tv`, `av`, `iso`, `md` (Canon codes), `trig`, `uerr`, `oldrel`.
+
+## Stage 3: auto ramp (firmware 3.0)
+Mode `auto` (holy grail over USB). After each photo Horizon downloads its thumbnail (GetThumb 0x100A), decodes it on the
+ESP32-S3 (ROM JPEG decoder) and measures the average brightness. It then moves the exposure 1/3 stop at a time toward a
+target: brighter = aperture (if allowed) -> shutter -> ISO, darker = ISO -> shutter -> aperture back to its start.
+The target slides from the day % (sun above the horizon) to the night % (sun 12 deg below), using the phone's location.
+
+`SET {"mode":"auto","auto":{"day":40,"night":20,"sun":true,"lat":45.5,"lon":-73.6,"maxTv":20,"maxIso":3200,"avFixed":true,"avWide":2.8,"step":1}}`
+
+Status extras: `br` last photo brightness %, `tgt` target %, `aerr` stops off target, `alt` sun altitude, `alim` +1/-1 at a limit.

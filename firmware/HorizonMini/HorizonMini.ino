@@ -34,7 +34,7 @@ const int PIN_BATT    = D3;
 const int PIN_BOOST   = D2;
 const gpio_num_t WAKE_GPIO = GPIO_NUM_9;   // = D10
 
-const char *FW_VERSION = "2.0.7-stage2";
+const char *FW_VERSION = "3.0-stage3";
 
 // ---------------- settings ----------------
 struct Settings {
@@ -50,6 +50,9 @@ struct Settings {
   float rStart = 0.25, rEnd = 20; uint32_t rBegin = 0; float rLen = 60; String rCurve = "s"; bool rStretch = true;
   String trig = "cable";              // cable | usb (USB falls back to the cable if no camera is linked)
   bool focusHold = false;              // Canon-remote style: hold focus during the shutter press (cable)
+  // auto ramp (holy grail, USB): keeps each photo's brightness on a target that follows the sun
+  float aDay = 40, aNight = 20; bool aSun = true; float aLat = NAN, aLon = NAN;
+  float aMaxTv = 20; int aMaxIso = 3200; bool aAvFixed = true; float aAvWide = 2.8; int aStep = 1;
   String hMethod = "aeb"; int aebShots = 3; int aebHold = 600; float hList[9]; int hCount = 0; float hGap = 1.5; bool hRepeat = false;
 } S;
 
@@ -166,6 +169,41 @@ float rampExposure() {
   return powf(2.0f, a + (b - a) * u);
 }
 
+// ---------------- auto ramp (stage 3) ----------------
+const double DEG = M_PI / 180.0;
+float sunAltitude(uint32_t t, float lat, float lon) {        // degrees, good to ~0.5 deg
+  double d = ((double)t - 946728000.0) / 86400.0;            // days since J2000
+  double g = fmod(357.529 + 0.98560028 * d, 360.0) * DEG;
+  double q = fmod(280.459 + 0.98564736 * d, 360.0);
+  double L = (q + 1.915 * sin(g) + 0.020 * sin(2 * g)) * DEG;
+  double e = (23.439 - 0.00000036 * d) * DEG;
+  double ra = atan2(cos(e) * sin(L), cos(L)), dec = asin(sin(e) * sin(L));
+  double gmst = fmod(18.697374558 + 24.06570982441908 * d, 24.0);
+  double ha = (gmst * 15.0 + lon) * DEG - ra;
+  return (float)(asin(sin(lat * DEG) * sin(dec) + cos(lat * DEG) * cos(dec) * cos(ha)) / DEG);
+}
+float sunAltNow() { return (!isnan(S.aLat) && !isnan(S.aLon) && nowEpoch()) ? sunAltitude(nowEpoch(), S.aLat, S.aLon) : NAN; }
+float autoTarget() {                                          // day target above the horizon, night target below -12 deg
+  float alt = S.aSun ? sunAltNow() : NAN;
+  if (isnan(alt)) return S.aDay;
+  float f = constrain((alt + 12.0f) / 12.0f, 0.0f, 1.0f);
+  return S.aNight + (S.aDay - S.aNight) * f;
+}
+float linL(float pct) { pct = constrain(pct, 0.5f, 99.5f) / 100.0f; return powf(pct, 2.2f); }
+uint32_t autoSeen = 0; float autoErr = NAN;
+void serviceAuto() {                                         // after each measured photo, nudge the exposure
+  if (S.mode != "auto" || !(state == WAITING || state == RUNNING) || !usbActive()) return;
+  uint32_t n = cam::brightCount();
+  if (n == autoSeen) return;
+  autoSeen = n;
+  float br = cam::brightness(); if (br < 0) return;
+  autoErr = log2f(linL(autoTarget()) / linL(br));            // stops: + means the photo should be brighter
+  int thirds = fabsf(autoErr) < 0.17f ? 0 : (int)lroundf(autoErr * 3.0f);
+  thirds = constrain(thirds, -S.aStep, S.aStep);
+  if (thirds) cam::post(cam::OP_ADJUST, 0, thirds);
+}
+float tvSeconds(int c) { return c < 0 ? NAN : powf(2.0f, (0x38 - c) / 8.0f); }
+
 float buildShot() {                  // queues one frame, returns seconds it will take (exposure part)
   stepCount = 0; float total = 0;
   if (S.mode == "hdr") {
@@ -176,6 +214,9 @@ float buildShot() {                  // queues one frame, returns seconds it wil
       if (i < S.hCount - 1) { addStep(false, false, (uint32_t)(S.hGap * 1000)); total += S.hGap; }
       lastExposure = S.hList[S.hCount / 2];
     }
+  } else if (S.mode == "auto") {                  // camera-timed shot over USB with the current auto settings
+    float t = tvSeconds(cam::prop(cam::TV)); lastExposure = t;
+    addExposure(0); total = isnan(t) ? 0.5f : max(t, 0.3f);
   } else if (S.mode == "ramp") {
     float e = rampExposure(); lastExposure = e; addPreamble(); addExposure(e); total = e;
   } else {
@@ -187,6 +228,16 @@ float buildShot() {                  // queues one frame, returns seconds it wil
 }
 
 void startProgram() {
+  if (S.mode == "auto") {
+    if (!usbActive()) { bleSend("{\"t\":\"err\",\"msg\":\"Auto ramp needs USB: turn on USB control, link the camera and choose Shoot with USB\"}"); return; }
+    if (cam::prop(cam::MODE) == 4) cam::post(cam::OP_BULB, 0, 0);          // back to M
+    if (cam::prop(cam::ISO) == 0) cam::post(cam::OP_SET, cam::ISO, 0x48);    // ISO Auto -> 100
+    cam::Limits l;
+    l.maxTv = min(S.aMaxTv, max(0.5f, S.interval - S.minGap - 0.5f));       // never longer than the interval allows
+    l.maxIso = S.aMaxIso; l.avFixed = S.aAvFixed; l.avWide = S.aAvWide; l.avStart = cam::prop(cam::AV);
+    cam::setLimits(l);
+    autoSeen = cam::brightCount(); autoErr = NAN;
+  }
   frame = 0; startMs = millis();
   state = WAITING; nextShotMs = millis() + (uint32_t)(S.delay * 1000);
 }
@@ -270,6 +321,13 @@ void sendStatus() {
     int tv = cam::prop(cam::TV), av = cam::prop(cam::AV), iso = cam::prop(cam::ISO), md = cam::prop(cam::MODE);
     if (tv >= 0) d["tv"] = tv; if (av >= 0) d["av"] = av; if (iso >= 0) d["iso"] = iso; if (md >= 0) d["md"] = md;
     if (cam::oldRelease()) d["oldrel"] = true;
+    float br = cam::brightness(); if (br >= 0) d["br"] = roundf(br * 10) / 10;
+    if (S.mode == "auto") {
+      d["tgt"] = roundf(autoTarget() * 10) / 10;
+      if (!isnan(autoErr)) d["aerr"] = roundf(autoErr * 100) / 100;
+      float alt = sunAltNow(); if (!isnan(alt)) d["alt"] = roundf(alt * 10) / 10;
+      if (cam::limitHit()) d["alim"] = cam::limitHit();
+    }
   }
   String out; serializeJson(d, out); bleSend(out);
 }
@@ -290,6 +348,13 @@ void applyJson(JsonDocument &j) {
   S.hMethod = j["hdr"]["method"] | S.hMethod; S.aebShots = j["hdr"]["aebShots"] | S.aebShots; S.aebHold = j["hdr"]["aebHold"] | S.aebHold;
   S.hGap = j["hdr"]["gap"] | S.hGap; S.hRepeat = j["hdr"]["repeat"] | S.hRepeat;
   S.trig = j["trig"] | S.trig; S.focusHold = j["focus"]["hold"] | S.focusHold;
+  JsonVariant a = j["auto"];
+  if (!a.isNull()) {
+    S.aDay = a["day"] | S.aDay; S.aNight = a["night"] | S.aNight; S.aSun = a["sun"] | S.aSun;
+    if (a["lat"].is<float>()) S.aLat = a["lat"]; if (a["lon"].is<float>()) S.aLon = a["lon"];
+    S.aMaxTv = a["maxTv"] | S.aMaxTv; S.aMaxIso = a["maxIso"] | S.aMaxIso; S.aAvFixed = a["avFixed"] | S.aAvFixed;
+    S.aAvWide = a["avWide"] | S.aAvWide; S.aStep = constrain((int)(a["step"] | S.aStep), 1, 3);
+  }
   if (j["hdr"]["list"].is<JsonArray>()) { S.hCount = 0; for (float e : j["hdr"]["list"].as<JsonArray>()) if (S.hCount < 9) S.hList[S.hCount++] = e; }
   // sanity limits
   S.interval = max(S.interval, 0.5f); S.pulse = constrain(S.pulse, 30, 2000); S.minGap = max(S.minGap, 0.3f);
@@ -443,6 +508,7 @@ void loop() {
   serviceSteps();
   serviceManual();
   serviceProgram();
+  serviceAuto();
   serviceButton();
   serviceLed();
 

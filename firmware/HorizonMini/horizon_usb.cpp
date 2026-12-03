@@ -20,6 +20,8 @@
 #include "soc/rtc_cntl_reg.h"
 #include "soc/usb_wrap_reg.h"
 #include "soc/usb_serial_jtag_reg.h"
+#include "esp32s3/rom/tjpgd.h"
+#include <math.h>
 
 namespace cam {
 
@@ -114,6 +116,39 @@ static uint32_t tid = 0;
 static uint8_t *dataBuf = nullptr;
 static int dataMax = 0, dataLen = 0;
 static int fails = 0;
+static volatile uint32_t newObj = 0;              // handle of the latest photo written to the card
+
+// ---------------- brightness of a photo (thumbnail average) ----------------
+static volatile float brightPct = -1; static volatile uint32_t brightSeq = 0;
+static volatile bool measureOn = true;
+struct JpgIn { const uint8_t *p; int n, pos; uint64_t sum; uint32_t cnt; };
+static UINT jIn(JDEC *jd, BYTE *buf, UINT n) {
+  JpgIn *d = (JpgIn *)jd->device;
+  int k = min((int)n, d->n - d->pos);
+  if (buf) memcpy(buf, d->p + d->pos, k);
+  d->pos += k; return k;
+}
+static UINT jOut(JDEC *jd, void *bmp, JRECT *r) {
+  JpgIn *d = (JpgIn *)jd->device;
+  const uint8_t *px = (const uint8_t *)bmp;
+  int n = (r->right - r->left + 1) * (r->bottom - r->top + 1);
+  for (int i = 0; i < n; i++, px += 3) { d->sum += (299u * px[0] + 587u * px[1] + 114u * px[2]); d->cnt++; }
+  return 1;
+}
+static float jpegMean(const uint8_t *p, int n) {
+  // find the JPEG start (thumbnails may have a small header)
+  int s0 = 0; while (s0 + 1 < n && !(p[s0] == 0xFF && p[s0 + 1] == 0xD8)) s0++;
+  if (s0 + 1 >= n) return -1;
+  static uint8_t pool[3500];
+  JDEC jd; JpgIn d{p + s0, n - s0, 0, 0, 0};
+  if (jd_prepare(&jd, jIn, pool, sizeof(pool), &d) != JDR_OK) return -1;
+  BYTE scale = 0; while (scale < 3 && ((jd.width >> (scale + 1)) >= 40)) scale++;     // ~40+ px wide is plenty for an average
+  if (jd_decomp(&jd, jOut, scale) != JDR_OK || !d.cnt) return -1;
+  return (float)d.sum / d.cnt / 1000.0f / 255.0f * 100.0f;                         // 0..100 %
+}
+// ---------------- auto-ramp exposure steps ----------------
+static Limits lim = {20.0f, 3200, true, 2.8f, -1};
+static int nextVal(uint32_t prop, int cur, int dir);
 
 // one transaction: command, optional data out, optional data in, response. Returns response code or 0.
 static uint16_t txn(uint16_t op, const uint32_t *par, int np, const uint8_t *out = nullptr, int outLen = 0, uint32_t toMs = 4000) {
@@ -159,6 +194,8 @@ static void parseEvents() {
     if (type == 0xC189 && size >= 16) {           // property value changed
       PropSlot *s = slot(get32(dataBuf + pos + 8));
       if (s) s->value = (int)get32(dataBuf + pos + 12);
+    } else if (type == 0xC181 && size >= 12) {   // new photo on the card
+      newObj = get32(dataBuf + pos + 8);
     } else if (type == 0xC18A && size >= 20) {    // allowed values list
       PropSlot *s = slot(get32(dataBuf + pos + 8));
       uint32_t cnt = get32(dataBuf + pos + 16);
@@ -203,6 +240,60 @@ static int ladderNext(uint32_t prop, int cur, int dir) {
   return lad[i];
 }
 
+static void measure(uint32_t handle) {
+  uint16_t r = txn(0x100A, &handle, 1, nullptr, 0, 8000);   // GetThumb
+  if (r != 0x2001 || dataLen < 100) { setErr("no thumbnail"); return; }
+  float m = jpegMean(dataBuf, dataLen);
+  if (m < 0) { setErr("thumbnail decode failed"); return; }
+  brightPct = m; brightSeq++;
+}
+
+static int nextVal(uint32_t prop, int cur, int dir) {   // dir in code space: +1 = higher code
+  PropSlot *s = slot(prop);
+  if (s && s->count > 1) {
+    int best = -1;
+    for (int i = 0; i < s->count; i++) {
+      int v = s->list[i];
+      if (prop == TV && v == BULB_CODE) continue;
+      if (prop == ISO && v == 0) continue;
+      if ((dir > 0 && v > cur) || (dir < 0 && v < cur))
+        if (best < 0 || abs(v - cur) < abs(best - cur)) best = v;
+    }
+    return best < 0 ? cur : best;
+  }
+  return ladderNext(prop, cur, dir);
+}
+static float tvSec(int c) { return powf(2.0f, (0x38 - c) / 8.0f); }
+static float avF(int c) { return powf(2.0f, (c - 8) / 16.0f); }
+static int isoVal(int c) { return (int)lroundf(100.0f * powf(2.0f, (c - 0x48) / 8.0f)); }
+
+// one 1/3-stop change: +1 brighter, -1 darker, following the priority order and the limits
+static bool adjustOne(int sign) {
+  PropSlot *tv = slot(TV), *av = slot(AV), *iso = slot(ISO);
+  if (!tv || tv->value < 0 || !iso || iso->value < 0) return false;
+  if (sign > 0) {
+    if (!lim.avFixed && av && av->value > 0) {                         // 1. open the aperture (up to the widest allowed)
+      int n = nextVal(AV, av->value, -1);
+      if (n != av->value && avF(n) >= lim.avWide - 0.05f && setProp(AV, n) == 0x2001) { av->value = n; return true; }
+    }
+    int n = nextVal(TV, tv->value, -1);                                // 2. longer shutter
+    if (n != tv->value && tvSec(n) <= lim.maxTv * 1.06f && setProp(TV, n) == 0x2001) { tv->value = n; return true; }
+    n = nextVal(ISO, iso->value, +1);                                  // 3. higher ISO
+    if (n != iso->value && isoVal(n) <= lim.maxIso * 1.06f && setProp(ISO, n) == 0x2001) { iso->value = n; return true; }
+  } else {
+    int n = nextVal(ISO, iso->value, -1);                              // 1. lower ISO (down to 100)
+    if (n != iso->value && isoVal(n) >= 95 && setProp(ISO, n) == 0x2001) { iso->value = n; return true; }
+    n = nextVal(TV, tv->value, +1);                                    // 2. shorter shutter
+    if (n != tv->value && tvSec(n) >= 1.0f / 8000 && setProp(TV, n) == 0x2001) { tv->value = n; return true; }
+    if (!lim.avFixed && av && av->value > 0 && lim.avStart > 0 && av->value < lim.avStart) {   // 3. close back to the start aperture
+      n = nextVal(AV, av->value, +1);
+      if (n != av->value && n <= lim.avStart && setProp(AV, n) == 0x2001) { av->value = n; return true; }
+    }
+  }
+  return false;                                                        // at a limit
+}
+static volatile int atLimit = 0;
+
 // steps > 0 = brighter picture (longer shutter, wider aperture, higher ISO)
 static void stepProp(uint32_t prop, int steps) {
   PropSlot *s = slot(prop);
@@ -240,6 +331,10 @@ static void doCmd(const Cmd &c) {
     else setErr("release refused");
   } else if (c.op == OP_REL_OFF) {
     if (held) { txn1(0x9129, 3); held = false; }
+  } else if (c.op == OP_ADJUST) {
+    int done = 0, n = abs(c.b), sgn = c.b > 0 ? 1 : -1;
+    for (int k = 0; k < n; k++) { if (adjustOne(sgn)) done++; else break; }
+    atLimit = (done < n) ? sgn : 0;
   } else if (c.op == OP_BULB) {
     // 80D-style bodies: Bulb is its own mode (B), not a shutter speed in M
     PropSlot *m = slot(MODE), *t = slot(TV);
@@ -336,6 +431,7 @@ static void worker(void *) {
     uint32_t lastPoll = millis();
     while (!gone && fails < 4) {
       Cmd c;
+      if (newObj && measureOn && !held && uxQueueMessagesWaiting(q) == 0) { uint32_t h = newObj; newObj = 0; measure(h); }
       if (xQueueReceive(q, &c, pdMS_TO_TICKS(40)) == pdTRUE) doCmd(c);
       else if (millis() - lastPoll > 500) {
         lastPoll = millis();
@@ -447,6 +543,10 @@ int devices() { usb_host_lib_info_t i; return (q && usb_host_lib_info(&i) == ESP
 const char *model() { return modelStr; }
 const char *lastErr() { return errStr; }
 bool oldRelease() { return oldRel; }
+float brightness() { return brightPct; }
+uint32_t brightCount() { return brightSeq; }
+void setLimits(const Limits &l) { lim = l; }
+int limitHit() { return atLimit; }
 int prop(uint32_t code) { PropSlot *s = slot(code); return s ? s->value : -1; }
 bool post(int op, uint32_t a, int32_t b) {
   if (!q || linkState != READY) return false;
