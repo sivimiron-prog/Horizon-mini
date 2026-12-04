@@ -271,6 +271,13 @@ table{width:100%;border-collapse:collapse;font-size:14px}td{padding:5px 2px;bord
     <div class="note" id="fNote"></div>
     <button class="btn go" id="fGo">Start stack</button>
     <div class="two"><button class="btn stop" id="fStop">Stop</button><button class="btn" id="fClear">Clear points</button></div>
+    <h2 style="margin-top:14px">🎤 Voice control</h2>
+    <div class="note">Hands on the camera: say <b>"shoot"</b> (or "go") to start the stack, <b>"stop"</b> to stop, <b>"photo"</b> for one picture. Keep this page open; the screen stays on while listening.</div>
+    <div class="row"><label>Listen for</label><select id="vMode"><option value="words" selected>Words (needs internet)</option><option value="loud">Any loud sound / clap (works offline)</option></select></div>
+    <div class="row" id="vSensRow" style="display:none"><label>Loudness needed</label><input id="vSens" type="range" min="5" max="60" value="25"></div>
+    <div class="timer" id="vLevel" style="font-size:16px;display:none">level 0</div>
+    <button class="btn" id="vBtn">🎤 Start listening</button>
+    <div class="note" id="vNote" style="text-align:center"></div>
   </div>
   <div class="card soon">
     <h2>Coming next</h2>
@@ -488,6 +495,59 @@ document.querySelectorAll('#fMove button').forEach(b=>b.onclick=()=>send('LENS '
 $('fSetS').onclick=()=>send('STACK START'); $('fSetE').onclick=()=>send('STACK END');
 $('fClear').onclick=()=>send('STACK CLEAR'); $('fStop').onclick=()=>{ send('STOP'); send('LV 0'); };
 $('fGo').onclick=async()=>{ save(); await stackSet(); await send('STACK GO'); };
+// ---- voice control (focus stacking with both hands on the camera) ----
+const voice={on:false,rec:null,ctx:null,stream:null,raf:0,last:0,wake:null};
+function vSay(t){ $('vNote').textContent=t; }
+function vAct(cmd){
+  const now=Date.now(); if(now-voice.last<2500) return; voice.last=now;
+  if(navigator.vibrate) navigator.vibrate(cmd==='stop'?[60,60,60]:120);
+  if(cmd==='go'){ vSay('Heard "shoot" – starting the stack'); $('fGo').click(); }
+  else if(cmd==='stop'){ vSay('Heard "stop" – stopping'); $('fStop').click(); }
+  else if(cmd==='photo'){ vSay('Heard "photo" – one picture'); send('SHOT 0'); }
+}
+function vParse(txt){ txt=txt.toLowerCase();
+  if(/\bstop\b/.test(txt)) return 'stop';
+  if(/\b(shoot|shot|go|start|stack)\b/.test(txt)) return 'go';
+  if(/\b(photo|picture|click)\b/.test(txt)) return 'photo';
+  return null; }
+async function vStart(){
+  voice.on=true; $('vBtn').textContent='⏹ Stop listening'; $('vBtn').classList.add('stop');
+  try{ if('wakeLock' in navigator) voice.wake=await navigator.wakeLock.request('screen'); }catch(e){}
+  if($('vMode').value==='words'){
+    const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+    if(!SR){ vSay('This browser has no speech recognition – switch to "Any loud sound".'); return vStop(); }
+    const r=new SR(); voice.rec=r; r.lang='en-US'; r.continuous=true; r.interimResults=true;
+    r.onresult=e=>{ for(let i=e.resultIndex;i<e.results.length;i++){ const c=vParse(e.results[i][0].transcript); if(c){ vAct(c); break; } } };
+    r.onerror=e=>{ if(e.error==='not-allowed'){ vSay('Microphone blocked – allow it in the browser settings.'); vStop(); } else if(e.error==='network'){ vSay('No internet for word mode – use "Any loud sound".'); } };
+    r.onend=()=>{ if(voice.on&&voice.rec===r){ try{ r.start(); }catch(e){} } };
+    try{ r.start(); vSay('Listening… say "shoot"'); }catch(e){ vSay('Could not start the microphone'); vStop(); }
+  } else {
+    try{ voice.stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}}); }
+    catch(e){ vSay('Microphone blocked – allow it in the browser settings.'); return vStop(); }
+    voice.ctx=new (window.AudioContext||window.webkitAudioContext)();
+    const an=voice.ctx.createAnalyser(); an.fftSize=1024; voice.ctx.createMediaStreamSource(voice.stream).connect(an);
+    const buf=new Float32Array(an.fftSize); $('vLevel').style.display='';
+    vSay('Listening… say "shoot" loudly or clap');
+    const loop=()=>{ an.getFloatTimeDomainData(buf); let s=0; for(const v of buf) s+=v*v;
+      const lvl=Math.min(100,Math.round(Math.sqrt(s/buf.length)*300)); $('vLevel').textContent='level '+lvl;
+      if(lvl>=parseInt($('vSens').value)){ vAct('go'); vStop(); vSay('Stack started. Listening is off so the shutter clicks don\'t restart it – tap Start listening again for the next one.'); return; }
+      voice.raf=requestAnimationFrame(loop); };
+    loop();
+  }
+}
+function vStop(){
+  voice.on=false; $('vBtn').textContent='🎤 Start listening'; $('vBtn').classList.remove('stop');
+  if(voice.rec){ const r=voice.rec; voice.rec=null; try{ r.stop(); }catch(e){} }
+  if(voice.raf) cancelAnimationFrame(voice.raf);
+  if(voice.stream){ voice.stream.getTracks().forEach(t=>t.stop()); voice.stream=null; }
+  if(voice.ctx){ voice.ctx.close(); voice.ctx=null; }
+  if(voice.wake){ voice.wake.release().catch(()=>{}); voice.wake=null; }
+  $('vLevel').style.display='none';
+}
+$('vBtn').onclick=()=> voice.on? (vStop(), vSay('')) : vStart();
+$('vMode').onchange=()=>{ $('vSensRow').style.display=$('vMode').value==='loud'?'':'none'; if(voice.on){ vStop(); vStart(); } };
+document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible'&&voice.on&&!voice.wake&&'wakeLock' in navigator) navigator.wakeLock.request('screen').then(w=>voice.wake=w).catch(()=>{}); });
+
 $('aUseLast').onclick=()=>{ if(window.hmLastBr==null){ $('aNote').textContent='Take a photo over USB first (Remote → Take photo, Shoot with USB).'; return; }
   $('aDay').value=Math.round(window.hmLastBr); save(); send('SET '+JSON.stringify({auto:{day:Math.round(window.hmLastBr)}})); $('aNote').textContent=`Day target set to ${Math.round(window.hmLastBr)}%.`; };
 $('uShot').onclick=()=>{ if(trig()!=='usb'){ log('Tip: choose "Shoot with: USB" to fire over USB'); } send('SHOT 0'); };
