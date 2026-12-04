@@ -102,3 +102,12 @@ Status extras: `br` last photo brightness %, `tgt` target %, `aerr` stops off ta
 
 The stack reaches the start point from the side it moves toward (lens backlash). Live view is switched off before each photo.
 Status extras: `fpos`, `fstart`, `fend`, `lens` (last lens answer, 2001 = OK), `lv`, `stk` (stack running).
+
+## Roadmap
+- [x] Stage 1: cable control (intervalometer, bulb ramp, HDR AEB/bulb, remote)
+- [x] Stage 2: USB camera control (Canon PTP: shutter, aperture, ISO, B/M, USB shooting)
+- [x] Stage 3: auto holy-grail ramp (thumbnail brightness, sun-following target) - field test pending
+- [x] Stage 4: focus stacking + automatic USB HDR - camera test pending
+- [ ] Round case (3D printed) for the board + 1100 mAh battery
+- [ ] Stage 5: Wi-Fi camera control (Canon PTP over Wi-Fi: same commands as USB, camera's own network, pairing once)
+- [ ] Later: bulb > 30 s in the auto ramp, faster focus stacking, JLC board for selling
