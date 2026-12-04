@@ -49,8 +49,20 @@ table{width:100%;border-collapse:collapse;font-size:14px}td{padding:5px 2px;bord
 .chips button.sel{border-color:var(--acc);color:var(--acc)}
 .timer{font-size:42px;font-weight:700;text-align:center;font-variant-numeric:tabular-nums;margin:4px 0}
 .btn.open{background:var(--bad);color:#fff}
-.ub{min-width:44px;padding:8px 0;font-size:18px;font-weight:700;background:var(--bg);color:var(--txt);border:1px solid var(--line);border-radius:9px}
-#uTv,#uAv,#uIso{display:inline-block;min-width:74px;text-align:center}
+.ub{min-width:66px;height:58px;font-size:28px;font-weight:800;border-radius:16px;border:2px solid;cursor:pointer}
+.ub:active{transform:scale(.94)}
+.ub[data-p=TV]{color:#4da3ff;border-color:#4da3ff;background:rgba(77,163,255,.14)}
+.ub[data-p=AV]{color:#2ec4a6;border-color:#2ec4a6;background:rgba(46,196,166,.14)}
+.ub[data-p=ISO]{color:#c39bff;border-color:#c39bff;background:rgba(195,155,255,.14)}
+.ub[data-s="1"][data-p=TV]{background:#4da3ff;color:#06121f}
+.ub[data-s="1"][data-p=AV]{background:#2ec4a6;color:#04140f}
+.ub[data-s="1"][data-p=ISO]{background:#c39bff;color:#150828}
+#uTv,#uAv,#uIso{display:inline-block;min-width:96px;text-align:center;font-size:22px;font-weight:800}
+#uTv{color:#4da3ff} #uAv{color:#2ec4a6} #uIso{color:#c39bff}
+.expo td{padding:6px 0}
+.expo td:first-child{font-size:17px;font-weight:700}
+.expo tr.tv td:first-child{color:#4da3ff} .expo tr.av td:first-child{color:#2ec4a6} .expo tr.iso td:first-child{color:#c39bff}
+.expo td:last-child{text-align:right;white-space:nowrap}
 </style>
 </head>
 <body>
@@ -237,10 +249,10 @@ table{width:100%;border-collapse:collapse;font-size:14px}td{padding:5px 2px;bord
   </div>
   <div class="card">
     <h2>Exposure</h2>
-    <table>
-      <tr><td>Shutter</td><td><button class="ub" data-p="TV" data-s="-1">−</button> <b id="uTv">–</b> <button class="ub" data-p="TV" data-s="1">+</button></td></tr>
-      <tr><td>Aperture</td><td><button class="ub" data-p="AV" data-s="-1">−</button> <b id="uAv">–</b> <button class="ub" data-p="AV" data-s="1">+</button></td></tr>
-      <tr><td>ISO</td><td><button class="ub" data-p="ISO" data-s="-1">−</button> <b id="uIso">–</b> <button class="ub" data-p="ISO" data-s="1">+</button></td></tr>
+    <table class="expo">
+      <tr class="tv"><td>Shutter</td><td><button class="ub" data-p="TV" data-s="-1">−</button> <b id="uTv">–</b> <button class="ub" data-p="TV" data-s="1">+</button></td></tr>
+      <tr class="av"><td>Aperture</td><td><button class="ub" data-p="AV" data-s="-1">−</button> <b id="uAv">–</b> <button class="ub" data-p="AV" data-s="1">+</button></td></tr>
+      <tr class="iso"><td>ISO</td><td><button class="ub" data-p="ISO" data-s="-1">−</button> <b id="uIso">–</b> <button class="ub" data-p="ISO" data-s="1">+</button></td></tr>
       <tr><td>Mode</td><td><b id="uMode">–</b></td></tr>
     </table>
     <div class="note">− darker, + brighter, in the camera's steps. Mode dial on M for full control.</div>
