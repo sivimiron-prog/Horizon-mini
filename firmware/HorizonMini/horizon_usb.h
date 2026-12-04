@@ -4,7 +4,7 @@
 
 namespace cam {
   enum Link { OFF = 0, WAIT, READY, ERR };
-  enum Op { OP_REL_ON = 1, OP_REL_OFF, OP_SET, OP_STEP, OP_BULB, OP_ADJUST };
+  enum Op { OP_REL_ON = 1, OP_REL_OFF, OP_SET, OP_STEP, OP_BULB, OP_ADJUST, OP_LV, OP_LENS };
 
   const uint32_t AV = 0xD101, TV = 0xD102, ISO = 0xD103, MODE = 0xD105;
   const int BULB_CODE = 0x0C;
@@ -24,5 +24,12 @@ namespace cam {
   float brightness();                // last photo's average brightness, 0..100 %, -1 if none yet
   uint32_t brightCount();            // increases with every new measurement
   void setLimits(const Limits &l);
-  int limitHit();                    // +1 / -1 if the last adjust stopped at a limit                 // camera only accepts the single-shot release (no bulb over USB)
+  int limitHit();
+  // stage 4: sequences (focus stack, USB HDR)
+  bool idle();                       // no camera command queued or running
+  int lensSteps();                   // lens steps actually driven (+far / -near), counted since start
+  uint16_t lensAnswer();             // last answer to the lens-drive command (0x2001 = OK)
+  bool liveView();
+  float tvSeconds(int code);
+  int nearestTv(int code);                    // +1 / -1 if the last adjust stopped at a limit                 // camera only accepts the single-shot release (no bulb over USB)
 }

@@ -90,3 +90,15 @@ The target slides from the day % (sun above the horizon) to the night % (sun 12 
 `SET {"mode":"auto","auto":{"day":40,"night":20,"sun":true,"lat":45.5,"lon":-73.6,"maxTv":20,"maxIso":3200,"avFixed":true,"avWide":2.8,"step":1}}`
 
 Status extras: `br` last photo brightness %, `tgt` target %, `aerr` stops off target, `alt` sun altitude, `alim` +1/-1 at a limit.
+
+## Stage 4: focus stack and USB HDR (firmware 4.0)
+| Command | Meaning |
+|---|---|
+| `LENS n` | drive the lens n steps (+ far, - near); turns live view on. Canon DriveLens 0x9155 |
+| `LV 1` / `LV 0` | live view on / off (EVFOutputDevice 0xD1B0, 0x9151 / 0x9152) |
+| `STACK START` / `END` / `CLEAR` / `GO` | mark the current lens position as start / end, clear, run the stack |
+| `SET {"stack":{"size":1,"per":1,"settle":1}}` | lens step size 1..3, lens steps per frame, settle seconds |
+| `SET {"hdr":{"method":"usb","frames":5,"ev":2}}` | USB HDR: Horizon sets each bracket's shutter, then restores it |
+
+The stack reaches the start point from the side it moves toward (lens backlash). Live view is switched off before each photo.
+Status extras: `fpos`, `fstart`, `fend`, `lens` (last lens answer, 2001 = OK), `lv`, `stk` (stack running).

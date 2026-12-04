@@ -293,6 +293,9 @@ static bool adjustOne(int sign) {
   return false;                                                        // at a limit
 }
 static volatile int atLimit = 0;
+static volatile bool lvOn = false, working = false;
+static volatile uint16_t lensCode = 0;
+static volatile int lensMoved = 0;
 
 // steps > 0 = brighter picture (longer shutter, wider aperture, higher ISO)
 static void stepProp(uint32_t prop, int steps) {
@@ -331,6 +334,25 @@ static void doCmd(const Cmd &c) {
     else setErr("release refused");
   } else if (c.op == OP_REL_OFF) {
     if (held) { txn1(0x9129, 3); held = false; }
+  } else if (c.op == OP_LV) {
+    if (c.b) {
+      if (setProp(0xD1B0, 3) != 0x2001) setProp(0xD1B0, 2);   // live view to camera screen + host (or host only)
+      txn(0x9151, nullptr, 0);                                 // initiate viewfinder (ignored by some bodies)
+      lvOn = true;
+    } else {
+      setProp(0xD1B0, 0); txn(0x9152, nullptr, 0); lvOn = false;
+    }
+  } else if (c.op == OP_LENS) {                               // a = step size 1..3, b = signed count (+ far, - near)
+    if (!lvOn) { if (setProp(0xD1B0, 3) != 0x2001) setProp(0xD1B0, 2); txn(0x9151, nullptr, 0); lvOn = true; vTaskDelay(pdMS_TO_TICKS(400)); }
+    uint32_t v = constrain((int)c.a, 1, 3) | (c.b > 0 ? 0x8000 : 0);
+    for (int k = 0; k < abs(c.b); k++) {
+      uint16_t r = 0;
+      for (int tries = 0; tries < 30; tries++) { r = txn1(0x9155, v); if (r != 0x2019) break; vTaskDelay(pdMS_TO_TICKS(40)); }
+      lensCode = r;
+      if (r != 0x2001) { setErr("lens drive refused"); break; }
+      lensMoved += (c.b > 0 ? 1 : -1);
+      vTaskDelay(pdMS_TO_TICKS(60));
+    }
   } else if (c.op == OP_ADJUST) {
     int done = 0, n = abs(c.b), sgn = c.b > 0 ? 1 : -1;
     for (int k = 0; k < n; k++) { if (adjustOne(sgn)) done++; else break; }
@@ -432,7 +454,7 @@ static void worker(void *) {
     while (!gone && fails < 4) {
       Cmd c;
       if (newObj && measureOn && !held && uxQueueMessagesWaiting(q) == 0) { uint32_t h = newObj; newObj = 0; measure(h); }
-      if (xQueueReceive(q, &c, pdMS_TO_TICKS(40)) == pdTRUE) doCmd(c);
+      if (xQueueReceive(q, &c, pdMS_TO_TICKS(40)) == pdTRUE) { working = true; doCmd(c); working = false; }
       else if (millis() - lastPoll > 500) {
         lastPoll = millis();
         if (poll()) fails = 0; else fails++;
@@ -544,6 +566,24 @@ const char *model() { return modelStr; }
 const char *lastErr() { return errStr; }
 bool oldRelease() { return oldRel; }
 float brightness() { return brightPct; }
+bool idle() { return q && uxQueueMessagesWaiting(q) == 0 && !working; }
+int lensSteps() { return lensMoved; }
+uint16_t lensAnswer() { return lensCode; }
+bool liveView() { return lvOn; }
+float tvSeconds(int c) { return tvSec(c); }
+int nearestTv(int code) {                                     // a shutter code the camera accepts, 30 s .. 1/8000
+  code = constrain(code, 0x10, 0xA0);
+  PropSlot *s = slot(TV);
+  if (s && s->count > 1) {
+    int best = -1;
+    for (int i = 0; i < s->count; i++) { int v = s->list[i]; if (v == BULB_CODE) continue; if (best < 0 || abs(v - code) < abs(best - code)) best = v; }
+    if (best >= 0) return best;
+  }
+  int lad[64], n = 0, c = 0x10, k = 0;
+  while (c <= 0xA0 && n < 64) { lad[n++] = c; c += (k % 3 == 1) ? 2 : 3; k++; }
+  int best = lad[0]; for (int i = 0; i < n; i++) if (abs(lad[i] - code) < abs(best - code)) best = lad[i];
+  return best;
+}
 uint32_t brightCount() { return brightSeq; }
 void setLimits(const Limits &l) { lim = l; }
 int limitHit() { return atLimit; }

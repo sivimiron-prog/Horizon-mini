@@ -34,7 +34,7 @@ const int PIN_BATT    = D3;
 const int PIN_BOOST   = D2;
 const gpio_num_t WAKE_GPIO = GPIO_NUM_9;   // = D10
 
-const char *FW_VERSION = "3.0-stage3";
+const char *FW_VERSION = "4.0-stage4";
 
 // ---------------- settings ----------------
 struct Settings {
@@ -53,6 +53,8 @@ struct Settings {
   // auto ramp (holy grail, USB): keeps each photo's brightness on a target that follows the sun
   float aDay = 40, aNight = 20; bool aSun = true; float aLat = NAN, aLon = NAN;
   float aMaxTv = 20; int aMaxIso = 3200; bool aAvFixed = true; float aAvWide = 2.8; int aStep = 1;
+  int hFrames = 5; float hEv = 2;      // USB HDR: number of frames and EV step
+  int fSize = 1, fPer = 1; float fSettle = 1.0;   // focus stack: lens step size 1..3, steps per frame, settle (s)
   String hMethod = "aeb"; int aebShots = 3; int aebHold = 600; float hList[9]; int hCount = 0; float hGap = 1.5; bool hRepeat = false;
 } S;
 
@@ -119,7 +121,38 @@ void lines(bool sh, bool fo) {
   digitalWrite(PIN_SHUTTER, sh); digitalWrite(PIN_FOCUS, fo);
 }
 void addStep(bool sh, bool fo, uint32_t ms) { if (stepCount < 40) steps[stepCount++] = {sh, fo, ms}; }
-bool busy() { return stepIdx >= 0; }
+// ---------------- sequence engine (focus stack, USB HDR) ----------------
+enum ActK : uint8_t { A_LV, A_LENS, A_SETTV, A_RELON, A_RELOFF, A_WAIT, A_FRAME };
+struct Act { ActK k; int32_t v; };
+const int SEQ_MAX = 1600;
+Act seqA[SEQ_MAX]; int seqN = 0, seqI = 0; bool seqOn = false; bool seqWaitCam = false; uint32_t seqUntil = 0;
+int seqFrame = 0, seqFrames = 0; bool seqIsStack = false;
+int focusPos = 0, fStart = INT32_MIN, fEnd = INT32_MIN;
+void seqClear() { seqN = seqI = 0; seqFrame = 0; }
+void seqAdd(ActK k, int32_t v = 0) { if (seqN < SEQ_MAX) seqA[seqN++] = {k, v}; }
+void seqStart() { seqI = 0; seqOn = seqN > 0; seqWaitCam = false; seqUntil = millis(); }
+void seqAbort() {
+  if (!seqOn) return;
+  seqOn = false; cam::post(cam::OP_REL_OFF); if (seqIsStack) cam::post(cam::OP_LV, 0, 0);
+}
+void serviceSeq() {
+  if (!seqOn) return;
+  if (seqWaitCam && !cam::idle()) return;
+  if ((int32_t)(millis() - seqUntil) < 0) return;
+  seqWaitCam = false;
+  if (seqI >= seqN) { seqOn = false; return; }
+  Act a = seqA[seqI++];
+  switch (a.k) {
+    case A_LV:     cam::post(cam::OP_LV, 0, a.v); seqWaitCam = true; seqUntil = millis() + (a.v ? 200 : 500); break;
+    case A_LENS:   if (a.v) { cam::post(cam::OP_LENS, S.fSize, a.v); focusPos += a.v; } seqWaitCam = true; break;
+    case A_SETTV:  cam::post(cam::OP_SET, cam::TV, a.v); seqWaitCam = true; seqUntil = millis() + 150; break;
+    case A_RELON:  cam::post(cam::OP_REL_ON); digitalWrite(PIN_LED, HIGH); seqUntil = millis() + 300; break;
+    case A_RELOFF: cam::post(cam::OP_REL_OFF); digitalWrite(PIN_LED, LOW); seqWaitCam = true; break;
+    case A_WAIT:   seqUntil = millis() + a.v; break;
+    case A_FRAME:  seqFrame++; break;
+  }
+}
+bool busy() { return stepIdx >= 0 || seqOn; }
 uint32_t exposeStartMs = 0, exposeLenMs = 0;     // current shutter-closed step (for live timers)
 void enterStep() { stepT0 = millis(); lines(steps[stepIdx].shutter, steps[stepIdx].focus);
   if (steps[stepIdx].shutter) { exposeStartMs = stepT0; exposeLenMs = steps[stepIdx].holdMs; } }
@@ -206,6 +239,23 @@ float tvSeconds(int c) { return c < 0 ? NAN : powf(2.0f, (0x38 - c) / 8.0f); }
 
 float buildShot() {                  // queues one frame, returns seconds it will take (exposure part)
   stepCount = 0; float total = 0;
+  if (S.mode == "hdr" && S.hMethod == "usb") {    // Horizon sets each bracket's shutter speed over USB
+    int base = cam::prop(cam::TV);
+    if (!usbActive() || base < 0 || base == cam::BULB_CODE) return 0;
+    seqClear(); seqIsStack = false;
+    int n = constrain(S.hFrames, 2, 9);
+    for (int i = 0; i < n; i++) {
+      float off = (i - (n - 1) / 2.0f) * S.hEv;                 // dark to bright
+      int code = cam::nearestTv(base - (int)lroundf(off * 8));
+      float t = cam::tvSeconds(code);
+      seqAdd(A_SETTV, code); seqAdd(A_RELON); seqAdd(A_RELOFF);
+      seqAdd(A_WAIT, (int32_t)(t * 1000 + S.hGap * 1000)); total += t + S.hGap + 0.6f;
+    }
+    seqAdd(A_SETTV, base);                                         // back to the middle exposure
+    lastExposure = cam::tvSeconds(base);
+    seqStart();
+    return total;
+  }
   if (S.mode == "hdr") {
     addPreamble();
     if (S.hMethod == "aeb") { addExposure(S.aebShots * S.aebHold / 1000.0f); total = S.aebShots * S.aebHold / 1000.0f; lastExposure = NAN; }
@@ -228,6 +278,8 @@ float buildShot() {                  // queues one frame, returns seconds it wil
 }
 
 void startProgram() {
+  if (S.mode == "hdr" && S.hMethod == "usb" && !usbActive()) {
+    bleSend("{\"t\":\"err\",\"msg\":\"USB HDR needs USB: turn on USB control, link the camera and choose Shoot with USB\"}"); return; }
   if (S.mode == "auto") {
     if (!usbActive()) { bleSend("{\"t\":\"err\",\"msg\":\"Auto ramp needs USB: turn on USB control, link the camera and choose Shoot with USB\"}"); return; }
     if (cam::prop(cam::MODE) == 4) cam::post(cam::OP_BULB, 0, 0);          // back to M
@@ -270,13 +322,43 @@ void serviceManual() {
   }
   runSteps(); mStarted = true;
 }
-void stopProgram() { cancelManual(); abortSteps(); state = IDLE; }
+void stopProgram() { cancelManual(); abortSteps(); seqAbort(); seqIsStack = false; state = IDLE; }
+
+// ---------------- focus stack ----------------
+// The lens has a little slack, so it reaches the start point from the side the stack moves toward.
+String stackGo() {
+  if (!(usbOn && cam::link() == cam::READY)) return "Focus stack needs USB control with the camera linked";
+  if (fStart == INT32_MIN || fEnd == INT32_MIN) return "Set the start and end points first";
+  if (fStart == fEnd) return "Start and end are the same point";
+  int tv = cam::prop(cam::TV);
+  if (tv < 0 || tv == cam::BULB_CODE || cam::prop(cam::MODE) == 4) return "Set the camera to M with a normal shutter speed (not Bulb)";
+  int dir = fEnd > fStart ? 1 : -1, total = abs(fEnd - fStart), per = max(1, S.fPer);
+  int frames = (total + per - 1) / per + 1;
+  if (frames * 8 + 8 > SEQ_MAX) return "Too many frames: use more steps per frame";
+  float t = cam::tvSeconds(tv);
+  seqClear(); seqIsStack = true;
+  seqAdd(A_LV, 1);
+  seqAdd(A_LENS, (fStart - dir * 3) - focusPos);                 // past the start...
+  seqAdd(A_LENS, dir * 3);                                       // ...then onto it in the stack direction
+  for (int i = 0; i < frames; i++) {
+    seqAdd(A_LV, 0); seqAdd(A_WAIT, 300);
+    seqAdd(A_FRAME); seqAdd(A_RELON); seqAdd(A_RELOFF);
+    seqAdd(A_WAIT, (int32_t)(t * 1000 + S.fSettle * 1000 + 300));
+    if (i < frames - 1) { seqAdd(A_LV, 1); seqAdd(A_LENS, dir * min(per, total - i * per)); }
+  }
+  seqAdd(A_LV, 0);
+  seqFrames = frames;
+  seqStart();
+  frame = 0; state = RUNNING;
+  return "";
+}
 
 void serviceProgram() {
   if (state != WAITING && state != RUNNING) return;
   if (busy()) return;
   if ((int32_t)(millis() - nextShotMs) < 0) return;
   if (S.frames && frame >= S.frames) { state = DONE; return; }
+  if (seqIsStack) return;                                       // a focus stack runs on its own
   if (S.mode == "hdr" && !S.hRepeat && frame >= 1) { state = DONE; return; }
   state = RUNNING;
   uint32_t shotStart = millis();
@@ -328,6 +410,12 @@ void sendStatus() {
       float alt = sunAltNow(); if (!isnan(alt)) d["alt"] = roundf(alt * 10) / 10;
       if (cam::limitHit()) d["alim"] = cam::limitHit();
     }
+    d["fpos"] = focusPos;
+    if (fStart != INT32_MIN) d["fstart"] = fStart;
+    if (fEnd != INT32_MIN) d["fend"] = fEnd;
+    if (cam::lensAnswer()) { char hx[8]; snprintf(hx, sizeof(hx), "%04x", cam::lensAnswer()); d["lens"] = hx; }
+    if (cam::liveView()) d["lv"] = true;
+    if (seqIsStack) { d["stk"] = true; d["frame"] = seqFrame; d["frames"] = seqFrames; }
   }
   String out; serializeJson(d, out); bleSend(out);
 }
@@ -348,6 +436,9 @@ void applyJson(JsonDocument &j) {
   S.hMethod = j["hdr"]["method"] | S.hMethod; S.aebShots = j["hdr"]["aebShots"] | S.aebShots; S.aebHold = j["hdr"]["aebHold"] | S.aebHold;
   S.hGap = j["hdr"]["gap"] | S.hGap; S.hRepeat = j["hdr"]["repeat"] | S.hRepeat;
   S.trig = j["trig"] | S.trig; S.focusHold = j["focus"]["hold"] | S.focusHold;
+  S.hFrames = j["hdr"]["frames"] | S.hFrames; S.hEv = j["hdr"]["ev"] | S.hEv;
+  S.fSize = constrain((int)(j["stack"]["size"] | S.fSize), 1, 3); S.fPer = max(1, (int)(j["stack"]["per"] | S.fPer));
+  S.fSettle = j["stack"]["settle"] | S.fSettle;
   JsonVariant a = j["auto"];
   if (!a.isNull()) {
     S.aDay = a["day"] | S.aDay; S.aNight = a["night"] | S.aNight; S.aSun = a["sun"] | S.aSun;
@@ -411,6 +502,15 @@ void handleLine(String line) {
   else if (cmd == "GET") sendStatus();
   else if (cmd == "INFO") sendInfo();
   else if (cmd == "LOG") { JsonDocument d; d["t"] = "log"; d["text"] = cam::logText(); String o; serializeJson(d, o); bleSend(o); }
+  else if (cmd == "LENS") {                         // LENS <n> : n steps, + far / - near (size from settings)
+    if (usbOn && cam::link() == cam::READY && !seqOn) { int n = arg.toInt(); if (n) { cam::post(cam::OP_LENS, S.fSize, n); focusPos += n; } } }
+  else if (cmd == "LV") { if (usbOn) cam::post(cam::OP_LV, 0, arg.toInt() ? 1 : 0); }
+  else if (cmd == "STACK") {                        // STACK START | END | CLEAR | GO
+    String a = arg; a.toUpperCase();
+    if (a == "START") fStart = focusPos; else if (a == "END") fEnd = focusPos;
+    else if (a == "CLEAR") { fStart = fEnd = INT32_MIN; focusPos = 0; }
+    else if (a == "GO") { String e = stackGo(); if (e.length()) bleSend("{\"t\":\"err\",\"msg\":\"" + e + "\"}"); }
+    sendStatus(); }
   else if (cmd == "USB") {                           // USB 1 = camera control on, USB 0 = off (restarts)
     if (arg.toInt() == 1) usbStart(); else if (usbOn) { sendStatus(); usbStop(); }
     sendStatus(); }
@@ -509,6 +609,8 @@ void loop() {
   serviceManual();
   serviceProgram();
   serviceAuto();
+  serviceSeq();
+  if (seqIsStack && !seqOn && state == RUNNING) { state = DONE; seqIsStack = false; }
   serviceButton();
   serviceLed();
 
