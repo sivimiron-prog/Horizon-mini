@@ -272,7 +272,7 @@ table{width:100%;border-collapse:collapse;font-size:14px}td{padding:5px 2px;bord
     <button class="btn go" id="fGo">Start stack</button>
     <div class="two"><button class="btn stop" id="fStop">Stop</button><button class="btn" id="fClear">Clear points</button></div>
     <h2 style="margin-top:14px">🎤 Voice control</h2>
-    <div class="note">Hands on the camera: say <b>"shoot"</b> (or "go") to start the stack, <b>"stop"</b> to stop, <b>"photo"</b> for one picture. Or just <b>whistle</b> to start the stack. Keep this page open; the screen stays on while listening.</div>
+    <div class="note">Hands on the camera: say <b>"shoot"</b> (or "go") to start the stack, <b>"stop"</b> to stop, <b>"photo"</b> for one picture. Or just <b>whistle</b>: once to start the stack, again to stop it. Keep this page open; the screen stays on while listening.</div>
     <div class="row"><label>Listen for</label><select id="vMode"><option value="words" selected>Words (needs internet)</option><option value="whistle">Whistle (works offline)</option><option value="loud">Any loud sound / clap (works offline)</option></select></div>
     <div class="row" id="vSensRow" style="display:none"><label>Sensitivity</label><input id="vSens" type="range" min="5" max="60" value="25"></div>
     <div class="timer" id="vLevel" style="font-size:16px;display:none">level 0</div>
@@ -529,8 +529,8 @@ async function vStart(){
     voice.ctx.createMediaStreamSource(voice.stream).connect(an);
     const fb=new Float32Array(an.frequencyBinCount), hz=voice.ctx.sampleRate/an.fftSize;
     const lo=Math.floor(700/hz), hi=Math.ceil(4500/hz);
-    let since=0; $('vLevel').style.display='';
-    vSay('Listening… whistle for about half a second');
+    let since=0, quiet=0, armed=true; $('vLevel').style.display='';
+    vSay('Listening… whistle to start, whistle again to stop');
     const loop=()=>{ an.getFloatFrequencyData(fb);
       let pk=-200, pi=lo, sum=0, n=0;
       for(let i=lo;i<=hi;i++){ const v=fb[i]; if(v>pk){ pk=v; pi=i; } sum+=v; n++; }
@@ -539,7 +539,9 @@ async function vStart(){
       const isWhistle = pk>-60 && clear>need/2+12;
       $('vLevel').textContent=(isWhistle?'🎵 whistle ':'')+Math.round(pi*hz)+' Hz';
       const t=performance.now();
-      if(isWhistle){ if(!since) since=t; if(t-since>350){ since=0; vAct('go'); } } else since=0;
+      // one whistle = start, whistle again = stop; you must stop whistling before the next one counts
+      if(isWhistle){ quiet=0; if(!since) since=t; if(armed && t-since>350){ armed=false; since=0; vAct(window.hmStk?'stop':'go'); } }
+      else { since=0; if(!quiet) quiet=t; if(t-quiet>600) armed=true; }
       voice.raf=requestAnimationFrame(loop); };
     loop();
   } else {
@@ -582,6 +584,7 @@ function usbShow(m){ usbState=m.usb||'off';
   camMode=m.md??null; $('uBulb').textContent= camMode===4? 'Back to M' : 'Shutter to Bulb';
   $('uTv').textContent= camMode===4? 'Bulb' : tvText(m.tv); $('uAv').textContent=avText(m.av); $('uIso').textContent=isoText(m.iso);
   $('uMode').textContent= m.md==null? '–' : (MODES[m.md]||('mode '+m.md));
+  if(m.fpos!=null) window.hmStk=!!m.stk;
   if(m.fpos!=null){ $('fPos').textContent= m.stk? `Frame ${m.frame} / ${m.frames}` : `Position ${m.fpos}`;
     $('fPts').textContent=`Start ${m.fstart??'–'} · End ${m.fend??'–'}${m.lv?' · live view on':''}`;
     const per=parseInt($('fPer').value)||1;
