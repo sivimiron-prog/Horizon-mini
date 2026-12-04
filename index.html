@@ -272,9 +272,9 @@ table{width:100%;border-collapse:collapse;font-size:14px}td{padding:5px 2px;bord
     <button class="btn go" id="fGo">Start stack</button>
     <div class="two"><button class="btn stop" id="fStop">Stop</button><button class="btn" id="fClear">Clear points</button></div>
     <h2 style="margin-top:14px">🎤 Voice control</h2>
-    <div class="note">Hands on the camera: say <b>"shoot"</b> (or "go") to start the stack, <b>"stop"</b> to stop, <b>"photo"</b> for one picture. Keep this page open; the screen stays on while listening.</div>
-    <div class="row"><label>Listen for</label><select id="vMode"><option value="words" selected>Words (needs internet)</option><option value="loud">Any loud sound / clap (works offline)</option></select></div>
-    <div class="row" id="vSensRow" style="display:none"><label>Loudness needed</label><input id="vSens" type="range" min="5" max="60" value="25"></div>
+    <div class="note">Hands on the camera: say <b>"shoot"</b> (or "go") to start the stack, <b>"stop"</b> to stop, <b>"photo"</b> for one picture. Or just <b>whistle</b> to start the stack. Keep this page open; the screen stays on while listening.</div>
+    <div class="row"><label>Listen for</label><select id="vMode"><option value="words" selected>Words (needs internet)</option><option value="whistle">Whistle (works offline)</option><option value="loud">Any loud sound / clap (works offline)</option></select></div>
+    <div class="row" id="vSensRow" style="display:none"><label>Sensitivity</label><input id="vSens" type="range" min="5" max="60" value="25"></div>
     <div class="timer" id="vLevel" style="font-size:16px;display:none">level 0</div>
     <button class="btn" id="vBtn">🎤 Start listening</button>
     <div class="note" id="vNote" style="text-align:center"></div>
@@ -521,6 +521,27 @@ async function vStart(){
     r.onerror=e=>{ if(e.error==='not-allowed'){ vSay('Microphone blocked – allow it in the browser settings.'); vStop(); } else if(e.error==='network'){ vSay('No internet for word mode – use "Any loud sound".'); } };
     r.onend=()=>{ if(voice.on&&voice.rec===r){ try{ r.start(); }catch(e){} } };
     try{ r.start(); vSay('Listening… say "shoot"'); }catch(e){ vSay('Could not start the microphone'); vStop(); }
+  } else if($('vMode').value==='whistle'){
+    try{ voice.stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}}); }
+    catch(e){ vSay('Microphone blocked – allow it in the browser settings.'); return vStop(); }
+    voice.ctx=new (window.AudioContext||window.webkitAudioContext)();
+    const an=voice.ctx.createAnalyser(); an.fftSize=2048; an.smoothingTimeConstant=0.2;
+    voice.ctx.createMediaStreamSource(voice.stream).connect(an);
+    const fb=new Float32Array(an.frequencyBinCount), hz=voice.ctx.sampleRate/an.fftSize;
+    const lo=Math.floor(700/hz), hi=Math.ceil(4500/hz);
+    let since=0; $('vLevel').style.display='';
+    vSay('Listening… whistle for about half a second');
+    const loop=()=>{ an.getFloatFrequencyData(fb);
+      let pk=-200, pi=lo, sum=0, n=0;
+      for(let i=lo;i<=hi;i++){ const v=fb[i]; if(v>pk){ pk=v; pi=i; } sum+=v; n++; }
+      const clear=pk-(sum/n);                       // how much the peak stands out: a whistle is one clean tone
+      const need=70-parseInt($('vSens').value);      // slider: more = easier to trigger
+      const isWhistle = pk>-60 && clear>need/2+12;
+      $('vLevel').textContent=(isWhistle?'🎵 whistle ':'')+Math.round(pi*hz)+' Hz';
+      const t=performance.now();
+      if(isWhistle){ if(!since) since=t; if(t-since>350){ since=0; vAct('go'); } } else since=0;
+      voice.raf=requestAnimationFrame(loop); };
+    loop();
   } else {
     try{ voice.stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}}); }
     catch(e){ vSay('Microphone blocked – allow it in the browser settings.'); return vStop(); }
@@ -545,7 +566,7 @@ function vStop(){
   $('vLevel').style.display='none';
 }
 $('vBtn').onclick=()=> voice.on? (vStop(), vSay('')) : vStart();
-$('vMode').onchange=()=>{ $('vSensRow').style.display=$('vMode').value==='loud'?'':'none'; if(voice.on){ vStop(); vStart(); } };
+$('vMode').onchange=()=>{ $('vSensRow').style.display=$('vMode').value==='words'?'none':''; if(voice.on){ vStop(); vStart(); } };
 document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible'&&voice.on&&!voice.wake&&'wakeLock' in navigator) navigator.wakeLock.request('screen').then(w=>voice.wake=w).catch(()=>{}); });
 
 $('aUseLast').onclick=()=>{ if(window.hmLastBr==null){ $('aNote').textContent='Take a photo over USB first (Remote → Take photo, Shoot with USB).'; return; }
