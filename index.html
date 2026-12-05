@@ -260,9 +260,9 @@ table{width:100%;border-collapse:collapse;font-size:14px}td{padding:5px 2px;bord
   </div>
   <div class="card">
     <h2>Focus stack</h2>
-    <div class="note">Autofocus lens with its switch on <b>AF</b>, camera on <b>M</b>. Tip: set the camera to back-button focus so the shutter doesn't refocus. Near/Far turns on live view so you can see the focus on the camera screen.</div>
+    <div class="note">Autofocus lens with its switch on <b>AF</b>, camera on <b>M</b>. Tip: set the camera to back-button focus so the shutter doesn't refocus. Near/Far turns on live view so you can see the focus on the camera screen. Tap for one step, or hold to keep the focus moving.</div>
     <div class="row"><label>Lens step size</label><select id="fSize"><option value="1" selected>Small</option><option value="2">Medium</option><option value="3">Large</option></select></div>
-    <div class="chips" id="fMove"><button data-v="-5">« Near 5</button><button data-v="-1">‹ Near</button><button data-v="1">Far ›</button><button data-v="5">Far 5 »</button></div>
+    <div class="chips" id="fMove" style="touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none"><button data-v="-5">« Near 5</button><button data-v="-1">‹ Near</button><button data-v="1">Far ›</button><button data-v="5">Far 5 »</button></div>
     <div class="timer" id="fPos" style="font-size:26px">Position 0</div>
     <div class="note" id="fPts" style="text-align:center">Start – · End –</div>
     <div class="two"><button class="btn" id="fSetS">Set start</button><button class="btn" id="fSetE">Set end</button></div>
@@ -491,7 +491,15 @@ $('uBulb').onclick=()=>send(camMode===4? 'CAM M' : 'CAM BULB');
 $('uLogBtn').onclick=()=>send('LOG');
 const stackSet=()=>send('SET '+JSON.stringify({stack:{size:parseInt($('fSize').value), per:parseInt($('fPer').value)||1, settle:num('fSettle')}}));
 ['fSize','fPer','fSettle'].forEach(id=>$(id).addEventListener('change',()=>{ save(); stackSet(); }));
-document.querySelectorAll('#fMove button').forEach(b=>b.onclick=()=>send('LENS '+b.dataset.v));
+// Near/Far: tap for one move, hold to keep jogging the focus until you let go
+document.querySelectorAll('#fMove button').forEach(b=>{
+  let held=false, t=null; const n=parseInt(b.dataset.v), every=Math.abs(n)>1?700:250;
+  const stop=()=>{ held=false; clearTimeout(t); };
+  const rep=async()=>{ if(!held) return; await send('LENS '+n); if(held) t=setTimeout(rep,every); };
+  b.addEventListener('pointerdown',e=>{ e.preventDefault(); stop(); held=true; send('LENS '+n); t=setTimeout(rep,450); });
+  ['pointerup','pointerleave','pointercancel'].forEach(ev=>b.addEventListener(ev,stop));
+  b.addEventListener('contextmenu',e=>e.preventDefault());
+});
 $('fSetS').onclick=()=>send('STACK START'); $('fSetE').onclick=()=>send('STACK END');
 $('fClear').onclick=()=>send('STACK CLEAR'); $('fStop').onclick=()=>{ send('STOP'); send('LV 0'); };
 $('fGo').onclick=async()=>{ save(); await stackSet(); await send('STACK GO'); };
