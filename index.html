@@ -8,66 +8,97 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <style>
-:root{--bg:#0c0e16;--card:#161a26;--line:#262c3d;--txt:#e8eaf2;--dim:#8a91a8;--acc:#ffaa3c;--ok:#4cd28a;--bad:#ff5a5a}
-body.night{--bg:#000;--card:#120000;--line:#2a0000;--txt:#ff4040;--dim:#a02020;--acc:#ff3030;--ok:#ff3030;--bad:#ff3030}
+:root{--bg:#0b0d12;--bg2:#0f1218;--card:#141821;--card2:#181d28;--line:#232a38;--line2:#2e3647;--txt:#eef0f5;--dim:#8b93a7;--faint:#5d6578;
+  --acc:#f5a524;--acc2:#ffbf4d;--accTxt:#1b1200;--ok:#3ecf8e;--bad:#f2555a;--tv:#6aa9ff;--av:#3cc7b0;--iso:#b79bff;
+  --r:14px;--rs:10px;--h:48px}
+body.night{--bg:#000;--bg2:#050000;--card:#0d0000;--card2:#110000;--line:#2a0000;--line2:#3a0000;--txt:#ff4a4a;--dim:#b02a2a;--faint:#7a1a1a;
+  --acc:#ff3a3a;--acc2:#ff3a3a;--accTxt:#000;--ok:#ff3a3a;--bad:#ff3a3a;--tv:#ff3a3a;--av:#ff3a3a;--iso:#ff3a3a}
 *{box-sizing:border-box}
 button,.btn,nav,.chips,.timer,.big,label{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
-html,body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
-header{position:sticky;top:0;z-index:5;background:var(--bg);padding:10px 14px 6px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px}
-header h1{font-size:17px;margin:0;flex:1;letter-spacing:.3px}
-.pill{font-size:12px;padding:3px 9px;border-radius:20px;border:1px solid var(--line);color:var(--dim);white-space:nowrap}
-.pill.on{color:var(--ok);border-color:var(--ok)}
-nav{display:flex;overflow-x:auto;gap:4px;padding:6px 10px;border-bottom:1px solid var(--line);position:sticky;top:47px;background:var(--bg);z-index:4}
-nav button{flex:0 0 auto;background:none;border:0;color:var(--dim);padding:7px 11px;border-radius:9px;font-size:14px}
-nav button.sel{background:var(--card);color:var(--txt)}
-main{padding:12px 12px 90px;max-width:560px;margin:0 auto}
-section{display:none}section.sel{display:block}
-.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:13px;margin-bottom:12px}
-.card h2{font-size:14px;margin:0 0 9px;color:var(--dim);font-weight:600;text-transform:uppercase;letter-spacing:.6px}
-.row{display:flex;align-items:center;gap:10px;margin:8px 0}
-.row label{flex:1;color:var(--dim)}
-.row input,.row select{width:46%;background:var(--bg);color:var(--txt);border:1px solid var(--line);border-radius:9px;padding:8px;font-size:15px}
-.row input[type=checkbox]{width:22px;height:22px}
-.btn{display:block;width:100%;border:0;border-radius:12px;padding:13px;font-size:16px;font-weight:600;margin:8px 0;background:var(--line);color:var(--txt)}
-.btn.go{background:var(--acc);color:#1a1000}.btn.stop{background:var(--bad);color:#fff}
-.two{display:flex;gap:8px}.two .btn{flex:1}
-.big{font-size:34px;font-weight:700;letter-spacing:.5px}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-.stat{background:var(--bg);border-radius:10px;padding:8px}.stat b{display:block;font-size:18px}.stat span{font-size:12px;color:var(--dim)}
-.note{font-size:13px;color:var(--dim)}.warn{color:var(--acc);font-size:13px}
-canvas{width:100%;height:170px;display:block;background:var(--bg);border-radius:10px}
-.bar{height:8px;background:var(--bg);border-radius:5px;overflow:hidden}.bar i{display:block;height:100%;background:var(--acc);width:0}
-table{width:100%;border-collapse:collapse;font-size:14px}td{padding:5px 2px;border-bottom:1px solid var(--line)}td:last-child{text-align:right}
-#log{font:12px ui-monospace,monospace;max-height:140px;overflow:auto;color:var(--dim);white-space:pre-wrap}
-.soon{opacity:.75}
-.shootBtn{display:block;margin:6px auto 10px;width:150px;height:150px;border-radius:50%;border:6px solid var(--line);background:var(--acc);color:#1a1000;font-size:22px;font-weight:800;letter-spacing:1px}
-.shootBtn:active{transform:scale(.96)}
+html,body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.45 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+b{font-weight:600;color:var(--txt)}
+/* header */
+header{position:sticky;top:0;z-index:5;background:rgba(11,13,18,.92);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);padding:12px 16px 10px;padding-top:max(12px,env(safe-area-inset-top));display:flex;align-items:center;gap:10px}
+body.night header{background:#000}
+.logo{width:26px;height:26px;color:var(--acc);flex:0 0 auto}
+header h1{font-size:17px;margin:0;flex:1;font-weight:700;letter-spacing:.2px}
+header h1 span{font-weight:400;color:var(--dim);margin-left:5px}
+.pill{font-size:12px;font-weight:500;padding:5px 10px 5px 9px;border-radius:20px;background:var(--card);color:var(--dim);white-space:nowrap;display:inline-flex;align-items:center;gap:6px;font-variant-numeric:tabular-nums}
+#connPill::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--faint)}
+.pill.on{color:var(--txt)}#connPill.on::before{background:var(--ok);box-shadow:0 0 0 3px rgba(62,207,142,.18)}
+/* tabs */
+nav{display:flex;overflow-x:auto;scrollbar-width:none;gap:2px;padding:0 10px;border-bottom:1px solid var(--line);position:sticky;top:50px;background:rgba(11,13,18,.92);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);z-index:4}
+nav::-webkit-scrollbar{display:none}
+body.night nav{background:#000}
+nav button{flex:0 0 auto;background:none;border:0;color:var(--dim);padding:12px 12px 11px;font-size:14px;font-weight:500;border-bottom:2px solid transparent;font-family:inherit}
+nav button.sel{color:var(--txt);border-bottom-color:var(--acc)}
+main{padding:14px 14px 96px;max-width:560px;margin:0 auto}
+section{display:none}section.sel{display:block;animation:fade .18s ease}
+@keyframes fade{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+/* cards */
+.card{background:linear-gradient(180deg,var(--card2),var(--card));border:1px solid var(--line);border-radius:var(--r);padding:16px;margin-bottom:14px}
+.card h2{font-size:12px;margin:0 0 12px;color:var(--dim);font-weight:600;text-transform:uppercase;letter-spacing:1.1px;display:flex;align-items:center;gap:8px}
+.card h2::before{content:"";width:3px;height:12px;border-radius:2px;background:var(--acc)}
+.sub{font-size:12px;color:var(--dim);font-weight:600;text-transform:uppercase;letter-spacing:1.1px;margin:20px 0 8px;padding-top:16px;border-top:1px solid var(--line)}
+/* form rows */
+.row{display:flex;align-items:center;gap:12px;min-height:44px;margin:4px 0}
+.row label{flex:1;color:var(--dim);font-size:14px}
+.row input,.row select{width:48%;height:42px;background:var(--bg2);color:var(--txt);border:1px solid var(--line);border-radius:var(--rs);padding:0 12px;font:500 15px Inter,system-ui,sans-serif;font-variant-numeric:tabular-nums;outline:none;transition:border-color .15s}
+.row input[type=number],.row input[type=time],.row input[type=date]{text-align:right}
+.row select{-webkit-appearance:none;appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--dim) 50%),linear-gradient(135deg,var(--dim) 50%,transparent 50%);background-position:calc(100% - 17px) 18px,calc(100% - 12px) 18px;background-size:5px 5px;background-repeat:no-repeat;padding-right:30px;text-overflow:ellipsis}
+.row input:focus,.row select:focus{border-color:var(--acc)}
+.row input[type=checkbox]{-webkit-appearance:none;appearance:none;width:46px;height:28px;flex:0 0 auto;border-radius:20px;background:var(--line2);border:0;padding:0;position:relative;cursor:pointer;transition:background .2s}
+.row input[type=checkbox]::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;transition:transform .2s;box-shadow:0 1px 3px rgba(0,0,0,.4)}
+.row input[type=checkbox]:checked{background:var(--acc)}
+.row input[type=checkbox]:checked::after{transform:translateX(18px)}
+.row input[type=range]{-webkit-appearance:none;appearance:none;height:4px;padding:0;border:0;border-radius:4px;background:var(--line2)}
+.row input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;height:22px;border-radius:50%;background:var(--acc);border:3px solid var(--card)}
+/* buttons */
+.btn{display:flex;align-items:center;justify-content:center;width:100%;min-height:var(--h);border:1px solid var(--line2);border-radius:12px;padding:0 14px;font:600 15px Inter,system-ui,sans-serif;letter-spacing:.2px;margin:10px 0;background:var(--card2);color:var(--txt);cursor:pointer;transition:transform .08s,filter .15s,background .15s}
+.btn:active,.chips button:active{transform:scale(.98);filter:brightness(1.15)}
+.btn.go{background:linear-gradient(180deg,var(--acc2),var(--acc));border-color:transparent;color:var(--accTxt);box-shadow:0 6px 18px -8px rgba(245,165,36,.6)}
+.btn.stop,.btn.open{background:rgba(242,85,90,.12);border-color:rgba(242,85,90,.45);color:var(--bad)}
+body.night .btn.go{box-shadow:none}
+.two{display:flex;gap:10px}.two .btn{flex:1}
 .holdBtn{user-select:none;-webkit-user-select:none;touch-action:none}
-.holdBtn.on{background:var(--ok);color:#002010}
-.chips{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
-.chips button{flex:1;min-width:56px;background:var(--bg);color:var(--txt);border:1px solid var(--line);border-radius:9px;padding:8px 4px;font-size:14px}
-.chips button.sel{border-color:var(--acc);color:var(--acc)}
-.timer{font-size:42px;font-weight:700;text-align:center;font-variant-numeric:tabular-nums;margin:4px 0}
-.btn.open{background:var(--bad);color:#fff}
-.ub{min-width:66px;height:58px;font-size:28px;font-weight:800;border-radius:16px;border:2px solid;cursor:pointer}
+.holdBtn.on{background:var(--ok);border-color:transparent;color:#03180d}
+/* status */
+.big{font-size:30px;font-weight:700;letter-spacing:-.3px;display:flex;align-items:center;gap:10px}
+#stState::before{content:"";width:10px;height:10px;border-radius:50%;background:var(--acc);box-shadow:0 0 0 4px rgba(245,165,36,.15)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.stat{background:var(--bg2);border:1px solid var(--line);border-radius:var(--rs);padding:10px 12px}
+.stat b{display:block;font-size:19px;font-weight:600;font-variant-numeric:tabular-nums}
+.stat span{font-size:11px;color:var(--dim);text-transform:uppercase;letter-spacing:.8px}
+.note{font-size:13px;color:var(--dim);line-height:1.5}.warn{color:var(--acc);font-size:13px;line-height:1.5;background:rgba(245,165,36,.08);border:1px solid rgba(245,165,36,.25);border-radius:var(--rs);padding:9px 11px;margin:8px 0}
+canvas{width:100%;height:170px;display:block;background:var(--bg2);border:1px solid var(--line);border-radius:var(--rs);margin-top:8px}
+.bar{height:6px;background:var(--bg2);border-radius:6px;overflow:hidden}.bar i{display:block;height:100%;background:linear-gradient(90deg,var(--acc),var(--acc2));width:0;transition:width .4s}
+table{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}td{padding:8px 2px;border-bottom:1px solid var(--line)}tr:last-child td{border-bottom:0}td:last-child{text-align:right}
+#log{font:12px ui-monospace,monospace;max-height:160px;overflow:auto;color:var(--dim);white-space:pre-wrap}
+/* remote */
+.shootBtn{display:block;margin:10px auto 16px;width:148px;height:148px;border-radius:50%;border:0;background:radial-gradient(circle at 50% 40%,var(--acc2),var(--acc) 70%);color:var(--accTxt);font:800 17px Inter,system-ui,sans-serif;letter-spacing:2.5px;box-shadow:0 0 0 8px var(--bg2),0 0 0 9px var(--line2),0 14px 30px -10px rgba(245,165,36,.55);cursor:pointer;transition:transform .08s}
+.shootBtn:active{transform:scale(.95)}
+body.night .shootBtn{box-shadow:0 0 0 8px var(--bg2),0 0 0 9px var(--line2)}
+.chips{display:flex;gap:4px;flex-wrap:wrap;margin:8px 0;padding:4px;background:var(--bg2);border:1px solid var(--line);border-radius:12px}
+.chips button{flex:1;min-width:56px;min-height:40px;background:none;color:var(--dim);border:0;border-radius:9px;padding:6px 4px;font:500 14px Inter,system-ui,sans-serif;cursor:pointer}
+.chips button.sel{background:var(--card2);color:var(--acc);box-shadow:0 1px 0 var(--line2) inset,0 2px 6px rgba(0,0,0,.35)}
+#fMove{gap:6px}#fMove button{color:var(--txt);background:var(--card2);border:1px solid var(--line2)}
+.timer{font-size:40px;font-weight:700;text-align:center;font-variant-numeric:tabular-nums;letter-spacing:-.5px;margin:6px 0}
+/* USB exposure */
+.ub{min-width:52px;height:46px;font-size:24px;font-weight:600;border-radius:12px;border:1px solid var(--line2);background:var(--bg2);color:var(--txt);cursor:pointer;vertical-align:middle}
 .ub:active{transform:scale(.94)}
-.ub[data-p=TV]{color:#4da3ff;border-color:#4da3ff;background:rgba(77,163,255,.14)}
-.ub[data-p=AV]{color:#2ec4a6;border-color:#2ec4a6;background:rgba(46,196,166,.14)}
-.ub[data-p=ISO]{color:#c39bff;border-color:#c39bff;background:rgba(195,155,255,.14)}
-.ub[data-s="1"][data-p=TV]{background:#4da3ff;color:#06121f}
-.ub[data-s="1"][data-p=AV]{background:#2ec4a6;color:#04140f}
-.ub[data-s="1"][data-p=ISO]{background:#c39bff;color:#150828}
-#uTv,#uAv,#uIso{display:inline-block;min-width:96px;text-align:center;font-size:22px;font-weight:800}
-#uTv{color:#4da3ff} #uAv{color:#2ec4a6} #uIso{color:#c39bff}
-.expo td{padding:6px 0}
-.expo td:first-child{font-size:17px;font-weight:700}
-.expo tr.tv td:first-child{color:#4da3ff} .expo tr.av td:first-child{color:#2ec4a6} .expo tr.iso td:first-child{color:#c39bff}
+.ub[data-s="1"]{background:var(--card2)}
+#uTv,#uAv,#uIso{display:inline-block;min-width:92px;text-align:center;font-size:21px;font-weight:700;font-variant-numeric:tabular-nums;vertical-align:middle}
+#uTv{color:var(--tv)} #uAv{color:var(--av)} #uIso{color:var(--iso)}
+.expo td{padding:8px 0}
+.expo td:first-child{font-size:13px;font-weight:600;color:var(--dim);text-transform:uppercase;letter-spacing:.8px}
+.expo tr.tv td:first-child{border-left:3px solid var(--tv);padding-left:9px}.expo tr.av td:first-child{border-left:3px solid var(--av);padding-left:9px}.expo tr.iso td:first-child{border-left:3px solid var(--iso);padding-left:9px}
 .expo td:last-child{text-align:right;white-space:nowrap}
 </style>
 </head>
 <body>
 <header>
-  <h1>Horizon Mini</h1>
+  <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="19" r="7" fill="none" stroke="currentColor" stroke-width="2.4"/><rect x="0" y="19" width="32" height="13" fill="var(--bg)"/><path d="M3 21.5h26" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><path d="M9 26h14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" opacity=".45"/></svg>
+  <h1>Horizon<span>Mini</span></h1>
   <span id="connPill" class="pill">offline</span>
   <span id="battPill" class="pill">–</span>
 </header>
@@ -141,10 +172,6 @@ table{width:100%;border-collapse:collapse;font-size:14px}td{padding:5px 2px;bord
     <div class="row"><label>Shots</label><input id="rmBurstN" type="number" min="1" value="5"></div>
     <div class="row"><label>Gap between shots (s)</label><input id="rmBurstGap" type="number" min="0.3" step="0.5" value="1"></div>
     <button class="btn" id="rmBurst">Start burst</button>
-  </div>
-  <div class="card soon">
-    <h2>Coming with USB control</h2>
-    <div class="note">Set shutter speed, ISO and aperture, and see the last photo's exposure, right from this tab.</div>
   </div>
 </section>
 
@@ -266,24 +293,20 @@ table{width:100%;border-collapse:collapse;font-size:14px}td{padding:5px 2px;bord
     <div class="timer" id="fPos" style="font-size:26px">Position 0</div>
     <div class="note" id="fPts" style="text-align:center">Start – · End –</div>
     <div class="two"><button class="btn" id="fSetS">Set start</button><button class="btn" id="fSetE">Set end</button></div>
-    <div class="row"><label>Choose by</label><select id="fBy"><option value="n" selected>Number of photos</option><option value="per">Lens steps per photo</option></select></div>
+    <div class="row"><label>Choose by</label><select id="fBy"><option value="n" selected>Photo count</option><option value="per">Step spacing</option></select></div>
     <div class="row" id="fNRow"><label>Number of photos</label><input id="fN" type="number" min="2" value="30"></div>
     <div class="row" id="fPerRow" style="display:none"><label>Lens steps per photo</label><input id="fPer" type="number" min="1" value="1"></div>
     <div class="row"><label>Settle delay after each shot (s)</label><input id="fSettle" type="number" step="0.5" min="0" value="1"></div>
     <div class="note" id="fNote"></div>
     <button class="btn go" id="fGo">Start stack</button>
     <div class="two"><button class="btn stop" id="fStop">Stop</button><button class="btn" id="fClear">Clear points</button></div>
-    <h2 style="margin-top:14px">🎤 Voice control</h2>
-    <div class="note">Hands on the camera: say <b>"shoot"</b> (or "go") to start the stack, <b>"stop"</b> to stop, <b>"photo"</b> for one picture. Or just <b>whistle</b>: once to start the stack, again to stop it. Keep this page open; the screen stays on while listening.</div>
-    <div class="row"><label>Listen for</label><select id="vMode"><option value="words" selected>Words (needs internet)</option><option value="whistle">Whistle (works offline)</option><option value="loud">Any loud sound / clap (works offline)</option></select></div>
-    <div class="row" id="vSensRow" style="display:none"><label>Sensitivity</label><input id="vSens" type="range" min="5" max="60" value="25"></div>
+    <div class="sub">Hands-free trigger</div>
+    <div class="note">Both hands on the camera: <b>whistle</b> once to start the stack and again to stop it, or <b>clap</b> to start. Works offline. Keep this page open; the screen stays on while listening.</div>
+    <div class="row"><label>Listen for</label><select id="vMode"><option value="whistle" selected>Whistle (start / stop)</option><option value="loud">Clap or loud sound (start)</option></select></div>
+    <div class="row" id="vSensRow"><label>Sensitivity</label><input id="vSens" type="range" min="5" max="60" value="25"></div>
     <div class="timer" id="vLevel" style="font-size:16px;display:none">level 0</div>
-    <button class="btn" id="vBtn">🎤 Start listening</button>
+    <button class="btn" id="vBtn">Start listening</button>
     <div class="note" id="vNote" style="text-align:center"></div>
-  </div>
-  <div class="card soon">
-    <h2>Coming next</h2>
-    <ul class="note"><li>Bulb exposures longer than 30 s in the auto ramp</li><li>Faster focus stacking once the basic version is proven</li></ul>
   </div>
 </section>
 
@@ -353,7 +376,7 @@ function drawRamp(){ const cv=$('rampCv'), g=cv.getContext('2d'); const W=cv.wid
   g.fillStyle=dim; g.fillText('0', 28, H-5); g.fillText(cfg.len+' min', W-50, H-5);
   // interval check
   const iv=num('interval'), gap=num('minGap'); const need=cfg.end+gap; let msg=`Exposure goes from ${fmtExp(cfg.start)} to ${fmtExp(cfg.end)} over ${cfg.len} min (${(Math.log2(cfg.end/cfg.start)).toFixed(1)} stops).`;
-  if(need>iv) msg += $('rStretch').checked ? ` The interval will stretch up to ${need.toFixed(1)} s near the end.` : ` ⚠ Interval ${iv}s is too short for ${fmtExp(cfg.end)} + ${gap}s gap.`;
+  if(need>iv) msg += $('rStretch').checked ? ` The interval will stretch up to ${need.toFixed(1)} s near the end.` : ` Interval ${iv}s is too short for ${fmtExp(cfg.end)} + ${gap}s gap.`;
   const b=rampBeginDate(); if(b) msg+=` Ramp begins at ${fmtClock(b)}.`;
   $('rampNote').textContent=msg; }
 
@@ -396,10 +419,10 @@ $('btnPlan').onclick=()=>{ const s=sunTable(); if(!s||!s.sun||!s.naut){ $('planN
 function updateNotes(){ const iv=num('interval'), fr=parseInt($('frames').value)||0; const bulbMode=$('shutterMode').value==='bulb';
   $('rowBulb').style.display=bulbMode?'':'none';
   const clip = fr? `${fr} frames ≈ ${fmtDur(fr*iv)} of shooting, ${(fr/24).toFixed(1)} s of video at 24 fps.` : 'No frame limit: runs until you press Stop.';
-  $('tlNote').textContent = clip + (bulbMode && num('bulb')+num('minGap')>iv ? ' ⚠ Interval too short for this exposure.' : '');
+  $('tlNote').textContent = clip + (bulbMode && num('bulb')+num('minGap')>iv ? ' Interval too short for this exposure.' : '');
   const m=$('mode').value;
   $('modeNote').textContent = m==='interval' ? `Every ${iv}s, ${fr||'∞'} frames, ${bulbMode? 'bulb '+fmtExp(num('bulb')) : 'camera sets the exposure'}.`
-    : m==='auto' ? `Auto ramp every ${iv}s: brightness ${num('aDay')}% by day → ${num('aNight')}% at night${$('aSun').checked?' (follows the sun)':''}, shutter up to ${num('aMaxTv')}s, ISO up to ${$('aMaxIso').value}. Needs USB.${$('aSun').checked && isNaN(parseFloat($('sLat').value)) ? ' ⚠ No location yet: Sun tab → Use my location.' : ''}`
+    : m==='auto' ? `Auto ramp every ${iv}s: brightness ${num('aDay')}% by day → ${num('aNight')}% at night${$('aSun').checked?' (follows the sun)':''}, shutter up to ${num('aMaxTv')}s, ISO up to ${$('aMaxIso').value}. Needs USB.${$('aSun').checked && isNaN(parseFloat($('sLat').value)) ? ' No location yet: Sun tab → Use my location.' : ''}`
     : m==='ramp' ? `Bulb ramp ${fmtExp(num('rStart'))} → ${fmtExp(num('rEnd'))} over ${num('rLen')} min, every ${iv}s.`
     : `HDR: ${$('hMethod').value==='aeb' ? 'camera AEB, '+$('hAebShots').value+' shots' : $('hMethod').value==='usb' ? parseInt($('hFrames').value)+' frames over USB, ±'+$('hEv').value+' EV around the camera setting' : parseInt($('hFrames').value)+' bulb frames, ±'+$('hEv').value+' EV'}${$('hRepeat').checked?', repeating every '+iv+'s':''}.`; }
 
@@ -422,7 +445,7 @@ async function send(line){ if(demo){ demo.cmd(line); return; } if(!rxChar){ log(
   log('> '+line.slice(0,80)); return true; }
 function onLine(line){ line=line.trim(); if(!line) return; let m; try{ m=JSON.parse(line); }catch(e){ log('< '+line); return; }
   if(m.t==='status') showStatus(m); else if(m.t==='info') showInfo(m); else if(m.t==='log') $('uLog').textContent=m.text||'(empty)'; else if(m.t==='err'){ log('! '+m.msg); $('modeNote').textContent='⚠ '+m.msg; $('rmNote').textContent='⚠ '+m.msg; } else log('< '+line); }
-function setConn(on, label){ $('connPill').textContent= on? label : 'offline'; $('connPill').classList.toggle('on', on); $('btnConnect').textContent = on? 'Disconnect' : 'Connect'; }
+function setConn(on, label){ $('connPill').textContent= on? label : 'offline'; $('connPill').classList.toggle('on', on); $('btnConnect').textContent = on? 'Disconnect' : 'Connect'; $('btnConnect').classList.toggle('go', !on); }
 $('btnConnect').onclick=async()=>{
   if(dev||demo){ if(demo){ demo.stop(); demo=null; } if(dev&&dev.gatt.connected) dev.gatt.disconnect(); dev=null; rxChar=null; setConn(false); return; }
   if(!navigator.bluetooth){ $('connNote').textContent='This browser has no Web Bluetooth. Use Chrome on Android, or Bluefy on iPhone.'; return; }
@@ -514,27 +537,13 @@ function vSay(t){ $('vNote').textContent=t; }
 function vAct(cmd){
   const now=Date.now(); if(now-voice.last<2500) return; voice.last=now;
   if(navigator.vibrate) navigator.vibrate(cmd==='stop'?[60,60,60]:120);
-  if(cmd==='go'){ vSay('Heard "shoot" – starting the stack'); $('fGo').click(); }
-  else if(cmd==='stop'){ vSay('Heard "stop" – stopping'); $('fStop').click(); }
-  else if(cmd==='photo'){ vSay('Heard "photo" – one picture'); send('SHOT 0'); }
+  if(cmd==='go'){ vSay('Heard you – starting the stack'); $('fGo').click(); }
+  else if(cmd==='stop'){ vSay('Heard you – stopping'); $('fStop').click(); }
 }
-function vParse(txt){ txt=txt.toLowerCase();
-  if(/\bstop\b/.test(txt)) return 'stop';
-  if(/\b(shoot|shot|go|start|stack)\b/.test(txt)) return 'go';
-  if(/\b(photo|picture|click)\b/.test(txt)) return 'photo';
-  return null; }
 async function vStart(){
-  voice.on=true; $('vBtn').textContent='⏹ Stop listening'; $('vBtn').classList.add('stop');
+  voice.on=true; $('vBtn').textContent='Stop listening'; $('vBtn').classList.add('stop');
   try{ if('wakeLock' in navigator) voice.wake=await navigator.wakeLock.request('screen'); }catch(e){}
-  if($('vMode').value==='words'){
-    const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
-    if(!SR){ vSay('This browser has no speech recognition – switch to "Any loud sound".'); return vStop(); }
-    const r=new SR(); voice.rec=r; r.lang='en-US'; r.continuous=true; r.interimResults=true;
-    r.onresult=e=>{ for(let i=e.resultIndex;i<e.results.length;i++){ const c=vParse(e.results[i][0].transcript); if(c){ vAct(c); break; } } };
-    r.onerror=e=>{ if(e.error==='not-allowed'||e.error==='service-not-allowed'){ vSay('Word mode is blocked on this phone (Google speech needs mic permission: Settings → Apps → Google → Permissions → Microphone). Whistle mode works without it.'); vStop(); } else if(e.error==='network'){ vSay('No internet for word mode – use "Any loud sound".'); } };
-    r.onend=()=>{ if(voice.on&&voice.rec===r){ try{ r.start(); }catch(e){} } };
-    try{ r.start(); vSay('Listening… say "shoot"'); }catch(e){ vSay('Could not start the microphone'); vStop(); }
-  } else if($('vMode').value==='whistle'){
+  if($('vMode').value==='whistle'){
     try{ voice.stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}}); }
     catch(e){ vSay('Microphone blocked ('+(e.name||e)+') – allow it for this site in Chrome: Settings → Site settings → Microphone.'); return vStop(); }
     voice.ctx=new (window.AudioContext||window.webkitAudioContext)();
@@ -550,7 +559,7 @@ async function vStart(){
       const clear=pk-(sum/n);                       // how much the peak stands out: a whistle is one clean tone
       const need=70-parseInt($('vSens').value);      // slider: more = easier to trigger
       const isWhistle = pk>-60 && clear>need/2+12;
-      $('vLevel').textContent=(isWhistle?'🎵 whistle ':'')+Math.round(pi*hz)+' Hz';
+      $('vLevel').textContent=(isWhistle?'whistle · ':'')+Math.round(pi*hz)+' Hz';
       const t=performance.now();
       // one whistle = start, whistle again = stop; you must stop whistling before the next one counts
       if(isWhistle){ quiet=0; if(!since) since=t; if(armed && t-since>350){ armed=false; since=0; vAct(window.hmStk?'stop':'go'); } }
@@ -563,7 +572,7 @@ async function vStart(){
     voice.ctx=new (window.AudioContext||window.webkitAudioContext)();
     const an=voice.ctx.createAnalyser(); an.fftSize=1024; voice.ctx.createMediaStreamSource(voice.stream).connect(an);
     const buf=new Float32Array(an.fftSize); $('vLevel').style.display='';
-    vSay('Listening… say "shoot" loudly or clap');
+    vSay('Listening… clap to start the stack');
     const loop=()=>{ an.getFloatTimeDomainData(buf); let s=0; for(const v of buf) s+=v*v;
       const lvl=Math.min(100,Math.round(Math.sqrt(s/buf.length)*300)); $('vLevel').textContent='level '+lvl;
       if(lvl>=parseInt($('vSens').value)){ vAct('go'); vStop(); vSay('Stack started. Listening is off so the shutter clicks don\'t restart it – tap Start listening again for the next one.'); return; }
@@ -572,8 +581,7 @@ async function vStart(){
   }
 }
 function vStop(){
-  voice.on=false; $('vBtn').textContent='🎤 Start listening'; $('vBtn').classList.remove('stop');
-  if(voice.rec){ const r=voice.rec; voice.rec=null; try{ r.stop(); }catch(e){} }
+  voice.on=false; $('vBtn').textContent='Start listening'; $('vBtn').classList.remove('stop');
   if(voice.raf) cancelAnimationFrame(voice.raf);
   if(voice.stream){ voice.stream.getTracks().forEach(t=>t.stop()); voice.stream=null; }
   if(voice.ctx){ voice.ctx.close(); voice.ctx=null; }
@@ -581,7 +589,7 @@ function vStop(){
   $('vLevel').style.display='none';
 }
 $('vBtn').onclick=()=> voice.on? (vStop(), vSay('')) : vStart();
-$('vMode').onchange=()=>{ $('vSensRow').style.display=$('vMode').value==='words'?'none':''; if(voice.on){ vStop(); vStart(); } };
+$('vMode').onchange=()=>{ if(voice.on){ vStop(); vStart(); } };
 document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible'&&voice.on&&!voice.wake&&'wakeLock' in navigator) navigator.wakeLock.request('screen').then(w=>voice.wake=w).catch(()=>{}); });
 
 $('aUseLast').onclick=()=>{ if(window.hmLastBr==null){ $('aNote').textContent='Take a photo over USB first (Remote → Take photo, Shoot with USB).'; return; }
@@ -619,7 +627,7 @@ function showStatus(m){ const names={idle:'Idle',wait:'Waiting',run:'Running',ex
   if(m.br!=null) lastBr=m.br;
   $('stAuto').textContent = (m.tgt!=null) ? `Last photo ${m.br??'–'}% · target ${m.tgt}%${m.alt!=null?' · sun '+m.alt+'°':''}${m.aerr!=null?' · off by '+(m.aerr>0?'+':'')+m.aerr+' EV':''}${m.alim? (m.alim>0?' · at brightest limit':' · at darkest limit'):''}${m.tv!=null?' · '+tvText(m.tv)+' '+avText(m.av)+' ISO '+isoText(m.iso):''}` : (m.br!=null? `Last photo brightness ${m.br}%` : '');
   if(m.br!=null) window.hmLastBr=m.br;
-  if(m.pct!=null){ $('battPill').textContent=m.pct+'%'+(m.chg?' ⚡':''); } }
+  if(m.pct!=null){ $('battPill').textContent=m.pct+'%'+(m.chg?' · charging':''); } }
 function showInfo(m){ $('devTable').innerHTML = Object.entries(m).filter(([k])=>k!=='t').map(([k,v])=>`<tr><td>${k}</td><td>${v}</td></tr>`).join(''); }
 
 // ---------- demo device ----------
