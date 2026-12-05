@@ -25,6 +25,10 @@
 #include "horizon_usb.h"
 
 // ---------------- pins ----------------
+#ifndef ARDUINO_XIAO_ESP32S3
+// JLC Horizon Mini board (ESP32-S3-MINI-1U): wired to the same GPIOs the XIAO's D-pins use
+static const uint8_t D2 = 3, D3 = 4, D4 = 5, D5 = 6, D8 = 7, D9 = 8, D10 = 9;
+#endif
 const int PIN_SHUTTER = D9;
 const int PIN_FOCUS   = D8;
 const int PIN_BUTTON  = D10;
