@@ -531,12 +531,12 @@ async function vStart(){
     if(!SR){ vSay('This browser has no speech recognition – switch to "Any loud sound".'); return vStop(); }
     const r=new SR(); voice.rec=r; r.lang='en-US'; r.continuous=true; r.interimResults=true;
     r.onresult=e=>{ for(let i=e.resultIndex;i<e.results.length;i++){ const c=vParse(e.results[i][0].transcript); if(c){ vAct(c); break; } } };
-    r.onerror=e=>{ if(e.error==='not-allowed'){ vSay('Microphone blocked – allow it in the browser settings.'); vStop(); } else if(e.error==='network'){ vSay('No internet for word mode – use "Any loud sound".'); } };
+    r.onerror=e=>{ if(e.error==='not-allowed'||e.error==='service-not-allowed'){ vSay('Word mode is blocked on this phone (Google speech needs mic permission: Settings → Apps → Google → Permissions → Microphone). Whistle mode works without it.'); vStop(); } else if(e.error==='network'){ vSay('No internet for word mode – use "Any loud sound".'); } };
     r.onend=()=>{ if(voice.on&&voice.rec===r){ try{ r.start(); }catch(e){} } };
     try{ r.start(); vSay('Listening… say "shoot"'); }catch(e){ vSay('Could not start the microphone'); vStop(); }
   } else if($('vMode').value==='whistle'){
     try{ voice.stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}}); }
-    catch(e){ vSay('Microphone blocked – allow it in the browser settings.'); return vStop(); }
+    catch(e){ vSay('Microphone blocked ('+(e.name||e)+') – allow it for this site in Chrome: Settings → Site settings → Microphone.'); return vStop(); }
     voice.ctx=new (window.AudioContext||window.webkitAudioContext)();
     const an=voice.ctx.createAnalyser(); an.fftSize=2048; an.smoothingTimeConstant=0.2;
     voice.ctx.createMediaStreamSource(voice.stream).connect(an);
@@ -559,7 +559,7 @@ async function vStart(){
     loop();
   } else {
     try{ voice.stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}}); }
-    catch(e){ vSay('Microphone blocked – allow it in the browser settings.'); return vStop(); }
+    catch(e){ vSay('Microphone blocked ('+(e.name||e)+') – allow it for this site in Chrome: Settings → Site settings → Microphone.'); return vStop(); }
     voice.ctx=new (window.AudioContext||window.webkitAudioContext)();
     const an=voice.ctx.createAnalyser(); an.fftSize=1024; voice.ctx.createMediaStreamSource(voice.stream).connect(an);
     const buf=new Float32Array(an.fftSize); $('vLevel').style.display='';
