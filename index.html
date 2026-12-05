@@ -266,7 +266,9 @@ table{width:100%;border-collapse:collapse;font-size:14px}td{padding:5px 2px;bord
     <div class="timer" id="fPos" style="font-size:26px">Position 0</div>
     <div class="note" id="fPts" style="text-align:center">Start – · End –</div>
     <div class="two"><button class="btn" id="fSetS">Set start</button><button class="btn" id="fSetE">Set end</button></div>
-    <div class="row"><label>Lens steps per frame</label><input id="fPer" type="number" min="1" value="1"></div>
+    <div class="row"><label>Choose by</label><select id="fBy"><option value="n" selected>Number of photos</option><option value="per">Lens steps per photo</option></select></div>
+    <div class="row" id="fNRow"><label>Number of photos</label><input id="fN" type="number" min="2" value="30"></div>
+    <div class="row" id="fPerRow" style="display:none"><label>Lens steps per photo</label><input id="fPer" type="number" min="1" value="1"></div>
     <div class="row"><label>Settle delay after each shot (s)</label><input id="fSettle" type="number" step="0.5" min="0" value="1"></div>
     <div class="note" id="fNote"></div>
     <button class="btn go" id="fGo">Start stack</button>
@@ -321,7 +323,7 @@ function fmtDur(s){ if(!isFinite(s)||s<0) return '–'; s=Math.round(s); const h
 function fmtClock(d){ return d? d.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}) : '–'; }
 
 // ---------- saved settings ----------
-const FIELDS = ['fSize','fPer','fSettle','aDay','aNight','aSun','aMaxTv','aMaxIso','aAv','aAvWide','aStep','focusHold','rmBulb','rmBurstN','rmBurstGap','mode','interval','frames','delay','shutterMode','bulb','rStart','rEnd','rBegin','rLen','rCurve','rStretch',
+const FIELDS = ['fSize','fPer','fSettle','fBy','fN','aDay','aNight','aSun','aMaxTv','aMaxIso','aAv','aAvWide','aStep','focusHold','rmBulb','rmBurstN','rmBurstGap','mode','interval','frames','delay','shutterMode','bulb','rStart','rEnd','rBegin','rLen','rCurve','rStretch',
   'sLat','sLon','sKind','hMethod','hAebShots','hAebHold','hMid','hFrames','hEv','hGap','hRepeat','pulse','preFocus','preFocusMs','wake','minGap','night'];
 function save(){ try{ const o={}; FIELDS.forEach(f=>{const e=$(f); o[f]= e.type==='checkbox'? e.checked : e.value;}); localStorage.setItem('hm', JSON.stringify(o)); }catch(e){} }
 function load(){ try{ const o=JSON.parse(localStorage.getItem('hm')||'{}'); FIELDS.forEach(f=>{ if(o[f]!==undefined){const e=$(f); if(e.type==='checkbox') e.checked=o[f]; else e.value=o[f];} }); }catch(e){} }
@@ -407,7 +409,7 @@ function packet(){ const b=rampBeginDate();
     shutter:$('shutterMode').value, bulb:num('bulb'), pulse:parseInt($('pulse').value), minGap:num('minGap'),
     focus:{pre:$('preFocus').checked, ms:parseInt($('preFocusMs').value), wake:$('wake').checked, hold:$('focusHold').checked}, trig:trig(),
     ramp:{start:num('rStart'), end:num('rEnd'), begin: b? Math.floor(b.getTime()/1000) : 0, len:num('rLen'), curve:$('rCurve').value, stretch:$('rStretch').checked},
-    stack:{size:parseInt($('fSize').value), per:parseInt($('fPer').value)||1, settle:num('fSettle')},
+    stack:stackCfg(),
     auto:{day:num('aDay'), night:num('aNight'), sun:$('aSun').checked, lat: parseFloat($('sLat').value), lon: parseFloat($('sLon').value),
       maxTv:num('aMaxTv'), maxIso:parseInt($('aMaxIso').value), avFixed:$('aAv').value==='fixed', avWide:num('aAvWide'), step:parseInt($('aStep').value)},
     hdr:{frames:parseInt($('hFrames').value), ev:parseFloat($('hEv').value), method:$('hMethod').value, aebShots:parseInt($('hAebShots').value), aebHold:parseInt($('hAebHold').value), list:hdrList(), gap:num('hGap'), repeat:$('hRepeat').checked} }; }
@@ -489,8 +491,11 @@ document.querySelectorAll('.ub').forEach(b=>b.onclick=()=>send(`CAM ${b.dataset.
 let camMode=null;
 $('uBulb').onclick=()=>send(camMode===4? 'CAM M' : 'CAM BULB');
 $('uLogBtn').onclick=()=>send('LOG');
-const stackSet=()=>send('SET '+JSON.stringify({stack:{size:parseInt($('fSize').value), per:parseInt($('fPer').value)||1, settle:num('fSettle')}}));
-['fSize','fPer','fSettle'].forEach(id=>$(id).addEventListener('change',()=>{ save(); stackSet(); }));
+const stackCfg=()=>({size:parseInt($('fSize').value), per:parseInt($('fPer').value)||1, frames:$('fBy').value==='n'?Math.max(2,parseInt($('fN').value)||2):0, settle:num('fSettle')});
+const fByShow=()=>{ const n=$('fBy').value==='n'; $('fNRow').style.display=n?'':'none'; $('fPerRow').style.display=n?'none':''; };
+const stackSet=()=>send('SET '+JSON.stringify({stack:stackCfg()}));
+['fSize','fPer','fSettle','fBy','fN'].forEach(id=>$(id).addEventListener('change',()=>{ fByShow(); save(); stackSet(); }));
+setTimeout(fByShow,0);
 // Near/Far: tap for one move, hold to keep jogging the focus until you let go
 document.querySelectorAll('#fMove button').forEach(b=>{
   let held=false, t=null; const n=parseInt(b.dataset.v), every=Math.abs(n)>1?700:250;
@@ -596,7 +601,11 @@ function usbShow(m){ usbState=m.usb||'off';
   if(m.fpos!=null){ $('fPos').textContent= m.stk? `Frame ${m.frame} / ${m.frames}` : `Position ${m.fpos}`;
     $('fPts').textContent=`Start ${m.fstart??'–'} · End ${m.fend??'–'}${m.lv?' · live view on':''}`;
     const per=parseInt($('fPer').value)||1;
-    if(m.fstart!=null && m.fend!=null && !m.stk){ const tot=Math.abs(m.fend-m.fstart); $('fNote').textContent=`${Math.ceil(tot/per)+1} frames, ${tot} lens steps.`; }
+    if(m.fstart!=null && m.fend!=null && !m.stk){ const tot=Math.abs(m.fend-m.fstart);
+      if($('fBy').value==='n'){ const want=Math.max(2,parseInt($('fN').value)||2), got=Math.min(want,tot+1);
+        $('fNote').textContent = got<want ? `Only ${got} photos possible: start and end are ${tot} lens steps apart (the lens can't move less than 1 step). Use Small step size or set the points farther apart.`
+          : `${got} photos over ${tot} lens steps (about ${(tot/(got-1)).toFixed(1)} steps apart).`; }
+      else $('fNote').textContent=`${Math.ceil(tot/per)+1} photos, ${tot} lens steps.`; }
     if(m.lens && m.lens!=='2001') $('fNote').textContent=`The camera refused the lens move (code ${m.lens}). Lens switch on AF? Autofocus lens?`; }
   $('uDiag').textContent= m.hprt? `hprt ${m.hprt} · phy ${m.phy} · wrap ${m.wrap} · usj ${m.usj} · dev ${m.udev??0}${m.uerr? " · "+m.uerr:""}` : '';
   if(m.trig) document.querySelectorAll('#uTrig button').forEach(x=>x.classList.toggle('sel', x.dataset.v===m.trig)); }

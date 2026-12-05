@@ -59,6 +59,7 @@ struct Settings {
   float aMaxTv = 20; int aMaxIso = 3200; bool aAvFixed = true; float aAvWide = 2.8; int aStep = 1;
   int hFrames = 5; float hEv = 2;      // USB HDR: number of frames and EV step
   int fSize = 1, fPer = 1; float fSettle = 1.0;   // focus stack: lens step size 1..3, steps per frame, settle (s)
+  int fN = 0;                          // focus stack: number of photos wanted (0 = use steps per frame)
   String hMethod = "aeb"; int aebShots = 3; int aebHold = 600; float hList[9]; int hCount = 0; float hGap = 1.5; bool hRepeat = false;
 } S;
 
@@ -337,7 +338,8 @@ String stackGo() {
   int tv = cam::prop(cam::TV);
   if (tv < 0 || tv == cam::BULB_CODE || cam::prop(cam::MODE) == 4) return "Set the camera to M with a normal shutter speed (not Bulb)";
   int dir = fEnd > fStart ? 1 : -1, total = abs(fEnd - fStart), per = max(1, S.fPer);
-  int frames = (total + per - 1) / per + 1;
+  bool byN = S.fN >= 2;                                         // spread a chosen number of photos evenly
+  int frames = byN ? min(S.fN, total + 1) : (total + per - 1) / per + 1;
   if (frames * 8 + 8 > SEQ_MAX) return "Too many frames: use more steps per frame";
   float t = cam::tvSeconds(tv);
   seqClear(); seqIsStack = true;
@@ -348,7 +350,11 @@ String stackGo() {
     seqAdd(A_LV, 0); seqAdd(A_WAIT, 300);
     seqAdd(A_FRAME); seqAdd(A_RELON); seqAdd(A_RELOFF);
     seqAdd(A_WAIT, (int32_t)(t * 1000 + S.fSettle * 1000 + 300));
-    if (i < frames - 1) { seqAdd(A_LV, 1); seqAdd(A_LENS, dir * min(per, total - i * per)); }
+    if (i < frames - 1) {
+      int mv = byN ? (int)lround((double)(i + 1) * total / (frames - 1)) - (int)lround((double)i * total / (frames - 1))
+                   : min(per, total - i * per);
+      seqAdd(A_LV, 1); seqAdd(A_LENS, dir * mv);
+    }
   }
   seqAdd(A_LV, 0);
   seqFrames = frames;
@@ -442,6 +448,7 @@ void applyJson(JsonDocument &j) {
   S.trig = j["trig"] | S.trig; S.focusHold = j["focus"]["hold"] | S.focusHold;
   S.hFrames = j["hdr"]["frames"] | S.hFrames; S.hEv = j["hdr"]["ev"] | S.hEv;
   S.fSize = constrain((int)(j["stack"]["size"] | S.fSize), 1, 3); S.fPer = max(1, (int)(j["stack"]["per"] | S.fPer));
+  S.fN = max(0, (int)(j["stack"]["frames"] | S.fN));
   S.fSettle = j["stack"]["settle"] | S.fSettle;
   JsonVariant a = j["auto"];
   if (!a.isNull()) {
