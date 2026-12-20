@@ -22,7 +22,18 @@
 #include <driver/gpio.h>
 #include <driver/rtc_io.h>
 #include <math.h>
+#include <esp_random.h>
 #include "horizon_usb.h"
+#include <WiFi.h>
+#include <esp_now.h>
+#include <esp_wifi.h>
+enum SyncT : uint8_t { SY_HEART = 1, SY_LINES, SY_MOVIE, SY_STAT, SY_TOGGLE };
+struct __attribute__((packed)) SyncPkt {
+  uint32_t magic; uint8_t group, type; uint16_t seq;
+  uint8_t sh, fo, bulb, mov; uint32_t shots; int8_t pct; uint8_t usb;
+};
+const uint32_t SY_MAGIC = 0x484D5331;                 // "HMS1"
+struct SyncIn { SyncPkt p; uint8_t mac[6]; };
 
 // ---------------- pins ----------------
 #ifndef ARDUINO_XIAO_ESP32S3
@@ -38,7 +49,7 @@ const int PIN_BATT    = D3;
 const int PIN_BOOST   = D2;
 const gpio_num_t WAKE_GPIO = GPIO_NUM_9;   // = D10
 
-const char *FW_VERSION = "4.0-stage4";
+const char *FW_VERSION = "4.3-sync";
 
 // ---------------- settings ----------------
 struct Settings {
@@ -60,6 +71,9 @@ struct Settings {
   int hFrames = 5; float hEv = 2;      // USB HDR: number of frames and EV step
   int fSize = 1, fPer = 1; float fSettle = 1.0;   // focus stack: lens step size 1..3, steps per frame, settle (s)
   int fN = 0;                          // focus stack: number of photos wanted (0 = use steps per frame)
+  String link = "usb";                 // camera control over: usb | wifi (Canon "Remote control (EOS Utility)")
+  String wSsid = "", wPass = "", wIp = "";   // camera Wi-Fi network; IP empty = find it automatically
+  String role = "solo"; int group = 1;      // multi-camera sync: solo | leader | follower, group 1..9
   String hMethod = "aeb"; int aebShots = 3; int aebHold = 600; float hList[9]; int hCount = 0; float hGap = 1.5; bool hRepeat = false;
 } S;
 
@@ -103,8 +117,19 @@ float lastExposure = NAN;
 bool usbOn = false;
 bool usbActive() { return usbOn && S.trig == "usb" && cam::link() == cam::READY; }
 bool usbHeld = false;
+uint8_t camGuid[16];
+void loadGuid() {                                    // our identity for camera pairing, made once and kept
+  if (prefs.getBytes("guid", camGuid, 16) == 16) return;
+  esp_fill_random(camGuid, 16); prefs.putBytes("guid", camGuid, 16);
+}
 void usbStart() {
   if (usbOn) return;
+  if (S.link == "wifi") {                           // Wi-Fi: no 5 V to the camera, laptop USB and charging stay normal
+    if (!S.wSsid.length()) return;
+    usbOn = true;
+    cam::beginWifi(S.wSsid.c_str(), S.wPass.c_str(), S.wIp.c_str(), camGuid);
+    return;
+  }
   Serial.flush(); Serial.end();                     // the USB port is about to become the camera host
   digitalWrite(PIN_BOOST, HIGH); delay(50);         // 5 V to the camera first
   digitalWrite(PIN_CHG, LOW);                       // then block charging (no loop through the charger)
@@ -116,7 +141,10 @@ void usbStop() {                                     // clean way back to normal
   delay(100); ESP.restart();
 }
 
+void syncLines(bool sh, bool fo);
+bool expBulb = false;                                // the exposure being built is timed by Horizon (bulb)
 void lines(bool sh, bool fo) {
+  syncLines(sh, fo);
   if (usbActive() || usbHeld) {                      // shutter goes over USB, cable lines stay off
     digitalWrite(PIN_SHUTTER, LOW); digitalWrite(PIN_FOCUS, LOW);
     if (sh && !usbHeld) { cam::post(cam::OP_REL_ON); usbHeld = true; }
@@ -180,6 +208,7 @@ void addPreamble() {
   else if (S.wake) { addStep(false, true, 150); addStep(false, false, 250); }
 }
 void addExposure(float seconds) {        // seconds <= 0 -> camera-set exposure (pulse)
+  expBulb = seconds > 0;
   bool f = S.focusPre || S.focusHold;    // keep focus held during the shot (pre-focus or Canon-remote style)
   if (usbActive()) {
     if (seconds > 0 && cam::prop(cam::MODE) != 4 && cam::prop(cam::TV) != cam::BULB_CODE) cam::post(cam::OP_BULB, 0, 1);  // timed by Horizon: camera to Bulb (B mode)
@@ -379,6 +408,107 @@ void serviceProgram() {
   nextShotMs = shotStart + (uint32_t)(iv * 1000);
 }
 
+
+// ---------------- multi-camera sync (ESP-NOW, no router) ----------------
+// The leader sends every shutter/focus change; followers copy it on their own camera
+// (cable or USB) a few ms later. Each message goes out twice; a heartbeat every 0.5 s
+// repairs a lost "release" and keeps video in step. Followers search all channels until
+// they hear their leader (the leader may sit on its camera's Wi-Fi channel).
+extern uint32_t lastActivity;
+
+QueueHandle_t syncQ = nullptr;
+bool syncUp = false; uint16_t sySeq = 0; uint16_t syLastSeq = 0xFFFF;
+bool sySh = false, syFo = false, syMov = false;      // what the leader last sent
+uint32_t syShots = 0, syHeardAt = 0, syLastHeart = 0, syHop = 0; int syCh = 1;
+bool fwSh = false;                                   // follower: shutter currently held because of the leader
+struct Peer { uint8_t mac[6]; int8_t pct; uint8_t usb; uint32_t shots; uint32_t seen; };
+Peer peers[4]; int peerN = 0;
+const uint8_t BCAST[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+
+bool isLeader() { return syncUp && S.role == "leader"; }
+bool isFollower() { return syncUp && S.role == "follower"; }
+
+void syRecv(const esp_now_recv_info_t *info, const uint8_t *d, int n) {
+  if (n != sizeof(SyncPkt) || !syncQ) return;
+  SyncIn in; memcpy(&in.p, d, sizeof(SyncPkt)); memcpy(in.mac, info->src_addr, 6);
+  if (in.p.magic != SY_MAGIC || in.p.group != S.group) return;
+  xQueueSend(syncQ, &in, 0);
+}
+void sySend(uint8_t type, int copies = 1) {
+  if (!syncUp) return;
+  SyncPkt p{}; p.magic = SY_MAGIC; p.group = S.group; p.type = type; p.seq = ++sySeq;
+  p.sh = sySh; p.fo = syFo; p.bulb = expBulb; p.mov = syMov; p.shots = syShots;
+  p.pct = battPercent(battVolts()); p.usb = usbOn ? (uint8_t)cam::link() : 0;
+  for (int i = 0; i < copies; i++) esp_now_send(BCAST, (const uint8_t *)&p, sizeof(p));
+}
+void syncBegin() {
+  if (syncUp || S.role == "solo") return;
+  WiFi.mode(WIFI_STA);
+  if (S.link != "wifi" || S.role != "leader") { WiFi.disconnect(); esp_wifi_set_channel(1, WIFI_SECOND_CHAN_NONE); }
+  if (esp_now_init() != ESP_OK) return;
+  esp_now_register_recv_cb(syRecv);
+  esp_now_peer_info_t pi = {}; memcpy(pi.peer_addr, BCAST, 6); pi.channel = 0; pi.encrypt = false;
+  esp_now_add_peer(&pi);
+  if (!syncQ) syncQ = xQueueCreate(16, sizeof(SyncIn));
+  syncUp = true; syHeardAt = millis();
+}
+void syncLines(bool sh, bool fo) {
+  if (!isLeader() || (sh == sySh && fo == syFo)) return;
+  if (sh && !sySh) syShots++;
+  sySh = sh; syFo = fo;
+  sySend(SY_LINES, 2);
+}
+void syncMovie(bool on) {                             // MOVIE 1/0: this camera, and all followers when leading
+  if (usbOn && cam::link() == cam::READY) cam::post(cam::OP_MOVIE, 0, on ? 1 : 0);
+  if (isLeader()) { syMov = on; sySend(SY_MOVIE, 2); }
+}
+void followLines(const SyncPkt &p) {
+  if (p.sh && !fwSh) {
+    if (usbActive() && p.bulb && cam::prop(cam::MODE) != 4 && cam::prop(cam::TV) != cam::BULB_CODE) cam::post(cam::OP_BULB, 0, 1);
+    syShots++; flash(60);
+  }
+  fwSh = p.sh;
+  lines(p.sh, p.fo);
+}
+void serviceSync() {
+  if (!syncUp) return;
+  uint32_t now = millis();
+  SyncIn in;
+  while (xQueueReceive(syncQ, &in, 0) == pdTRUE) {
+    const SyncPkt &p = in.p;
+    if (isFollower() && (p.type == SY_LINES || p.type == SY_MOVIE || p.type == SY_HEART)) {
+      syHeardAt = now; lastActivity = now;
+      if (p.seq == syLastSeq) continue;              // second copy
+      syLastSeq = p.seq;
+      if (p.type == SY_LINES) followLines(p);
+      else if (p.type == SY_HEART && !p.sh && (fwSh || syFo)) followLines(p);   // a lost release
+      if (p.type == SY_MOVIE || p.type == SY_HEART) {
+        if (p.mov != syMov && usbOn && cam::link() == cam::READY) { cam::post(cam::OP_MOVIE, 0, p.mov); }
+        if (usbOn && cam::link() == cam::READY) syMov = p.mov;
+      }
+      syFo = p.fo;
+    } else if (isLeader() && p.type == SY_STAT) {
+      int k = -1;
+      for (int i = 0; i < peerN; i++) if (!memcmp(peers[i].mac, in.mac, 6)) k = i;
+      if (k < 0 && peerN < 4) { k = peerN++; memcpy(peers[k].mac, in.mac, 6); }
+      if (k >= 0) { peers[k].pct = p.pct; peers[k].usb = p.usb; peers[k].shots = p.shots; peers[k].seen = now; }
+    } else if (isLeader() && p.type == SY_TOGGLE) {
+      if (p.seq == syLastSeq) continue;
+      syLastSeq = p.seq;
+      if (mKind) cancelManual(); else if (programActive()) stopProgram(); else startProgram();
+      flash(300);
+    }
+  }
+  if (isLeader() && now - syLastHeart > 500) { syLastHeart = now; sySend(SY_HEART); }
+  if (isFollower()) {
+    if (now - syLastHeart > 1000) { syLastHeart = now; sySend(SY_STAT); }
+    if (now - syHeardAt > 3000 && now - syHop > 400) {   // leader not heard: try the next channel
+      syHop = now; syCh = syCh % 13 + 1; esp_wifi_set_channel(syCh, WIFI_SECOND_CHAN_NONE);
+      if (fwSh) { fwSh = false; lines(false, false); }  // never leave a shutter held
+    }
+  }
+}
+
 // ---------------- status ----------------
 uint32_t lastStatus = 0;
 void sendStatus() {
@@ -402,13 +532,31 @@ void sendStatus() {
   const char *ln[] = {"off", "wait", "ok", "err"};
   d["usb"] = usbOn ? ln[cam::link()] : "off";
   d["trig"] = S.trig;
+  d["via"] = S.link;
+  if (S.role != "solo") {
+    d["role"] = S.role; d["grp"] = S.group; d["sync"] = syncUp;
+    if (isFollower()) { d["lead"] = millis() - syHeardAt < 3000; d["shots"] = syShots; }
+    if (isLeader()) {
+      JsonArray a = d["peers"].to<JsonArray>();
+      for (int i = 0; i < peerN; i++) {
+        JsonObject o = a.add<JsonObject>();
+        char id[6]; snprintf(id, sizeof(id), "%02X%02X", peers[i].mac[4], peers[i].mac[5]); o["id"] = id;
+        o["pct"] = peers[i].pct; o["usb"] = peers[i].usb; o["n"] = peers[i].shots;
+        o["ok"] = millis() - peers[i].seen < 3000;
+      }
+    }
+  }
+  if (syMov || cam::movie()) d["mov"] = true;
   if (usbOn) {
     d["cam"] = cam::model();
+    if (cam::wifi()) { d["ip"] = cam::camIp(); d["rssi"] = cam::rssi(); }
+    else {
     d["udev"] = cam::devices();
     char hx[12]; snprintf(hx, sizeof(hx), "%08lx", (unsigned long)cam::reg(0)); d["hprt"] = hx;
     snprintf(hx, sizeof(hx), "%08lx", (unsigned long)cam::reg(1)); d["phy"] = hx;
     snprintf(hx, sizeof(hx), "%08lx", (unsigned long)cam::reg(2)); d["wrap"] = hx;
     snprintf(hx, sizeof(hx), "%08lx", (unsigned long)cam::reg(3)); d["usj"] = hx;
+    }
     if (cam::lastErr()[0]) d["uerr"] = cam::lastErr();
     int tv = cam::prop(cam::TV), av = cam::prop(cam::AV), iso = cam::prop(cam::ISO), md = cam::prop(cam::MODE);
     if (tv >= 0) d["tv"] = tv; if (av >= 0) d["av"] = av; if (iso >= 0) d["iso"] = iso; if (md >= 0) d["md"] = md;
@@ -450,6 +598,9 @@ void applyJson(JsonDocument &j) {
   S.fSize = constrain((int)(j["stack"]["size"] | S.fSize), 1, 3); S.fPer = max(1, (int)(j["stack"]["per"] | S.fPer));
   S.fN = max(0, (int)(j["stack"]["frames"] | S.fN));
   S.fSettle = j["stack"]["settle"] | S.fSettle;
+  S.link = j["link"] | S.link;
+  S.role = j["sync"]["role"] | S.role; S.group = constrain((int)(j["sync"]["group"] | S.group), 1, 9);
+  S.wSsid = j["wifi"]["ssid"] | S.wSsid; S.wPass = j["wifi"]["pass"] | S.wPass; S.wIp = j["wifi"]["ip"] | S.wIp;
   JsonVariant a = j["auto"];
   if (!a.isNull()) {
     S.aDay = a["day"] | S.aDay; S.aNight = a["night"] | S.aNight; S.aSun = a["sun"] | S.aSun;
@@ -488,7 +639,10 @@ void handleLine(String line) {
   line.trim(); if (!line.length()) return;
   int sp = line.indexOf(' '); String cmd = sp < 0 ? line : line.substring(0, sp); String arg = sp < 0 ? "" : line.substring(sp + 1);
   cmd.toUpperCase();
-  if (cmd == "SET") { JsonDocument j; if (deserializeJson(j, arg)) { bleSend("{\"t\":\"err\",\"msg\":\"bad json\"}"); return; } applyJson(j); saveSettings(arg); sendStatus(); }
+  if (cmd == "SET") { JsonDocument j; if (deserializeJson(j, arg)) { bleSend("{\"t\":\"err\",\"msg\":\"bad json\"}"); return; }
+    String oldRole = S.role; applyJson(j); saveSettings(arg);
+    if (S.role != oldRole && (syncUp || S.role == "solo")) { sendStatus(); delay(200); ESP.restart(); }   // a role change starts clean
+    syncBegin(); sendStatus(); }
   else if (cmd == "START") { if (state != LOWBATT) startProgram(); sendStatus(); }
   else if (cmd == "STOP") { stopProgram(); sendStatus(); }
   else if (cmd == "SHOT") {                       // SHOT [delay s]  (no arg while a program runs = old test shot)
@@ -515,6 +669,7 @@ void handleLine(String line) {
   else if (cmd == "LOG") { JsonDocument d; d["t"] = "log"; d["text"] = cam::logText(); String o; serializeJson(d, o); bleSend(o); }
   else if (cmd == "LENS") {                         // LENS <n> : n steps, + far / - near (size from settings)
     if (usbOn && cam::link() == cam::READY && !seqOn) { int n = arg.toInt(); if (n) { cam::post(cam::OP_LENS, S.fSize, n); focusPos += n; } } }
+  else if (cmd == "MOVIE") { syncMovie(arg.toInt() != 0); sendStatus(); }
   else if (cmd == "LV") { if (usbOn) cam::post(cam::OP_LV, 0, arg.toInt() ? 1 : 0); }
   else if (cmd == "STACK") {                        // STACK START | END | CLEAR | GO
     String a = arg; a.toUpperCase();
@@ -522,7 +677,7 @@ void handleLine(String line) {
     else if (a == "CLEAR") { fStart = fEnd = INT32_MIN; focusPos = 0; }
     else if (a == "GO") { String e = stackGo(); if (e.length()) bleSend("{\"t\":\"err\",\"msg\":\"" + e + "\"}"); }
     sendStatus(); }
-  else if (cmd == "USB") {                           // USB 1 = camera control on, USB 0 = off (restarts)
+  else if (cmd == "USB") {                           // USB 1 = camera control on (over S.link), USB 0 = off (restarts)
     if (arg.toInt() == 1) usbStart(); else if (usbOn) { sendStatus(); usbStop(); }
     sendStatus(); }
   else if (cmd == "CAM") {                           // CAM TV|AV|ISO +n | -n | =code
@@ -568,7 +723,9 @@ void serviceButton() {
   if (!down && btnWasDown && now - btnDownAt > 30) { pendingClicks++; lastRelease = now; }
   btnWasDown = down;
   if (pendingClicks && !down && now - lastRelease > 350) {
-    if (pendingClicks == 1) { if (mKind) cancelManual(); else if (programActive()) stopProgram(); else startProgram(); flash(300); }
+    if (pendingClicks >= 3) { if (!usbOn) usbStart(); flash(600); }                                  // triple click = camera link on
+    else if (pendingClicks == 1 && isFollower()) { sySend(SY_TOGGLE, 3); flash(300); }                // follower: start/stop the whole group
+    else if (pendingClicks == 1) { if (mKind) cancelManual(); else if (programActive()) stopProgram(); else startProgram(); flash(300); }
     else { if (!busy() && !programActive()) startManual(1, 0); flash(80); }                          // double click = test shot
     pendingClicks = 0; if (bleConnected) sendStatus();
   }
@@ -598,11 +755,12 @@ void setup() {
   if (digitalRead(PIN_BUTTON) == LOW) { btnWasDown = true; btnDownAt = millis(); ignoreRelease = true; }
   analogReadResolution(12); analogSetPinAttenuation(PIN_BATT, ADC_11db);
   Serial.begin(115200); Serial.setTimeout(50);
-  prefs.begin("horizon", false); loadSettings();
+  prefs.begin("horizon", false); loadSettings(); loadGuid();
 
   ble.onConnect([](const BLEConnInfo &) { bleConnected = true; });
   ble.onDisconnect([](const BLEConnInfo &, uint8_t) { bleConnected = false; });
-  ble.begin("Horizon Mini");          // advertises NUS, re-advertises after disconnect
+  ble.begin("Horizon Mini");
+  syncBegin();          // advertises NUS, re-advertises after disconnect
   lastActivity = millis(); flash(400);
 }
 
@@ -621,6 +779,7 @@ void loop() {
   serviceProgram();
   serviceAuto();
   serviceSeq();
+  serviceSync();
   if (seqIsStack && !seqOn && state == RUNNING) { state = DONE; seqIsStack = false; }
   serviceButton();
   serviceLed();

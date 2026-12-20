@@ -22,6 +22,8 @@
 #include "soc/usb_serial_jtag_reg.h"
 #include "esp32s3/rom/tjpgd.h"
 #include <math.h>
+#include <WiFi.h>
+#include <WiFiUdp.h>
 
 namespace cam {
 
@@ -150,8 +152,84 @@ static float jpegMean(const uint8_t *p, int n) {
 static Limits lim = {20.0f, 3200, true, 2.8f, -1};
 static int nextVal(uint32_t prop, int cur, int dir);
 
+
+// ---------------- Wi-Fi transport (Canon PTP/IP, the "EOS Utility" remote) ----------------
+// Same PTP operations as over USB, wrapped in PTP/IP packets on TCP 15740:
+//   6 Operation Request, 7 Operation Response, 9 Start Data, 10 Data, 12 End Data,
+//   13 Probe Request -> answer 14 Probe Response.
+static volatile bool viaWifi = false;
+static WiFiClient cmdSock, evtSock;
+static char wSsid[33] = "", wPass[65] = "", wIp[16] = "";
+static uint8_t wGuid[16];
+static char camIpStr[16] = "";
+static const char *CLIENT_NAME = "Horizon Mini";
+
+static void answerProbes() {                      // the camera checks we are alive on the event socket
+  while (evtSock.connected() && evtSock.available() >= 8) {
+    uint8_t h[8]; evtSock.read(h, 8);
+    uint32_t L = get32(h), type = get32(h + 4);
+    uint8_t junk[64]; int rest = (int)L - 8;
+    while (rest > 0) { int k = evtSock.read(junk, min(rest, 64)); if (k <= 0) break; rest -= k; }
+    if (type == 13) { uint8_t r[8]; put32(r, 8); put32(r + 4, 14); evtSock.write(r, 8); }
+  }
+}
+static bool sockRead(WiFiClient &s, uint8_t *dst, int n, uint32_t toMs) {
+  uint32_t t0 = millis(); uint8_t junk[128];
+  while (n > 0) {
+    int a = s.available();
+    if (a <= 0) {
+      if (!s.connected()) { setErr("Wi-Fi link closed"); return false; }
+      if (millis() - t0 > toMs) { setErr("Wi-Fi timeout"); return false; }
+      answerProbes(); vTaskDelay(1); continue;
+    }
+    int k = dst ? s.read(dst, min(n, a)) : s.read(junk, min(min(n, a), (int)sizeof(junk)));
+    if (k <= 0) continue;
+    if (dst) dst += k;
+    n -= k; t0 = millis();
+  }
+  return true;
+}
+static bool sockWrite(const uint8_t *d, int n) { return cmdSock.write(d, n) == (size_t)n; }
+
+static uint16_t txnIp(uint16_t op, const uint32_t *par, int np, const uint8_t *out, int outLen, uint32_t toMs) {
+  uint8_t c[40]; uint32_t t = ++tid;
+  int len = 18 + 4 * np;
+  put32(c, len); put32(c + 4, 6); put32(c + 8, out ? 2 : 1); put16(c + 12, op); put32(c + 14, t);
+  for (int i = 0; i < np; i++) put32(c + 18 + 4 * i, par[i]);
+  if (!sockWrite(c, len)) { setErr("Wi-Fi send failed"); return 0; }
+  if (out) {
+    uint8_t sd[20]; put32(sd, 20); put32(sd + 4, 9); put32(sd + 8, t); put32(sd + 12, outLen); put32(sd + 16, 0);
+    uint8_t ed[80]; put32(ed, 12 + outLen); put32(ed + 4, 12); put32(ed + 8, t); memcpy(ed + 12, out, outLen);
+    if (!sockWrite(sd, 20) || !sockWrite(ed, 12 + outLen)) { setErr("Wi-Fi send failed"); return 0; }
+  }
+  dataLen = 0;
+  for (int guard = 0; guard < 4000; guard++) {
+    uint8_t h[8];
+    if (!sockRead(cmdSock, h, 8, toMs)) return 0;
+    uint32_t L = get32(h), type = get32(h + 4);
+    if (L < 8 || L > 16 * 1024 * 1024) { setErr("bad PTP/IP packet"); return 0; }
+    int body = L - 8;
+    if (type == 7) {                              // response: code u16, transaction u32, params
+      uint8_t r[6]; if (body < 6 || !sockRead(cmdSock, r, 6, toMs)) return 0;
+      if (body > 6 && !sockRead(cmdSock, nullptr, body - 6, toMs)) return 0;
+      return get16(r);
+    } else if (type == 10 || type == 12) {        // data chunk: transaction u32, payload
+      if (body < 4 || !sockRead(cmdSock, nullptr, 4, toMs)) return 0;
+      int pay = body - 4, keep = max(0, min(pay, dataMax - dataLen));
+      if (keep && !sockRead(cmdSock, dataBuf + dataLen, keep, toMs)) return 0;
+      if (pay > keep && !sockRead(cmdSock, nullptr, pay - keep, toMs)) return 0;
+      dataLen += keep;
+    } else if (type == 13) {                      // probe on the command socket
+      if (body && !sockRead(cmdSock, nullptr, body, toMs)) return 0;
+      uint8_t r[8]; put32(r, 8); put32(r + 4, 14); sockWrite(r, 8);
+    } else if (body > 0 && !sockRead(cmdSock, nullptr, body, toMs)) return 0;   // 9 start data and others
+  }
+  return 0;
+}
+
 // one transaction: command, optional data out, optional data in, response. Returns response code or 0.
 static uint16_t txn(uint16_t op, const uint32_t *par, int np, const uint8_t *out = nullptr, int outLen = 0, uint32_t toMs = 4000) {
+  if (viaWifi) return txnIp(op, par, np, out, outLen, toMs);
   uint8_t c[32];
   int len = 12 + 4 * np;
   put32(c, len); put16(c + 4, 1); put16(c + 6, op); put32(c + 8, ++tid);
@@ -293,7 +371,7 @@ static bool adjustOne(int sign) {
   return false;                                                        // at a limit
 }
 static volatile int atLimit = 0;
-static volatile bool lvOn = false, working = false;
+static volatile bool lvOn = false, working = false, movOn = false;
 static volatile uint16_t lensCode = 0;
 static volatile int lensMoved = 0;
 
@@ -353,6 +431,10 @@ static void doCmd(const Cmd &c) {
       lensMoved += (c.b > 0 ? 1 : -1);
       vTaskDelay(pdMS_TO_TICKS(60));
     }
+  } else if (c.op == OP_MOVIE) {                              // video: Canon "EVF record status" 4 = record, 0 = stop
+    uint16_t r = setProp(0xD1B8, c.b ? 4 : 0);
+    if (r == 0x2001) movOn = c.b != 0;
+    else setErr(c.b ? "video start refused (movie mode on the camera?)" : "video stop refused");
   } else if (c.op == OP_ADJUST) {
     int done = 0, n = abs(c.b), sgn = c.b > 0 ? 1 : -1;
     for (int k = 0; k < n; k++) { if (adjustOne(sgn)) done++; else break; }
@@ -381,7 +463,7 @@ static void closeCam() {
     usb_host_device_close(client, dev);
     dev = nullptr;
   }
-  held = false;
+  held = false; movOn = false;
   for (auto &s : slots) { s.value = -1; s.count = 0; }
   modelStr[0] = 0;
 }
@@ -428,6 +510,22 @@ static bool openCam(uint8_t addr) {
   return true;
 }
 
+// the camera is open: run queued commands, measure new photos, poll events, until the link drops
+static void serve(bool (*alive)()) {
+  linkState = READY; errStr[0] = 0; fails = 0;
+  uint32_t lastPoll = millis();
+  while (alive() && fails < 4) {
+    Cmd c;
+    if (viaWifi) answerProbes();
+    if (newObj && measureOn && !held && uxQueueMessagesWaiting(q) == 0) { uint32_t h = newObj; newObj = 0; measure(h); }
+    if (xQueueReceive(q, &c, pdMS_TO_TICKS(40)) == pdTRUE) { working = true; doCmd(c); working = false; }
+    else if (millis() - lastPoll > 500) {
+      lastPoll = millis();
+      if (poll()) fails = 0; else fails++;
+    }
+  }
+}
+
 static void worker(void *) {
   for (;;) {
     linkState = WAIT;
@@ -449,20 +547,113 @@ static void worker(void *) {
       if (!ok) { closeCam(); vTaskDelay(pdMS_TO_TICKS(1500)); }
     }
     if (!ok) { linkState = ERR; while (!gone && !newAddr) vTaskDelay(pdMS_TO_TICKS(100)); continue; }
-    linkState = READY; errStr[0] = 0; fails = 0;
-    uint32_t lastPoll = millis();
-    while (!gone && fails < 4) {
-      Cmd c;
-      if (newObj && measureOn && !held && uxQueueMessagesWaiting(q) == 0) { uint32_t h = newObj; newObj = 0; measure(h); }
-      if (xQueueReceive(q, &c, pdMS_TO_TICKS(40)) == pdTRUE) { working = true; doCmd(c); working = false; }
-      else if (millis() - lastPoll > 500) {
-        lastPoll = millis();
-        if (poll()) fails = 0; else fails++;
-      }
-    }
+    serve([]() { return !gone; });
     if (!gone) setErr("camera stopped answering");
     closeCam();
     xQueueReset(q);
+  }
+}
+
+
+// ---------------- Wi-Fi: join the network, find the camera, PTP/IP init ----------------
+static bool findCamera() {
+  if (wIp[0]) { strncpy(camIpStr, wIp, sizeof(camIpStr) - 1); return true; }
+  WiFiUDP u;
+  if (u.beginMulticast(IPAddress(239, 255, 255, 250), 1900)) {
+    static const char *ms = "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\n"
+                            "ST: urn:schemas-canon-com:service:ICPO-WFTEOSSystemService:1\r\n\r\n";
+    char buf[700];
+    for (int round = 0; round < 3; round++) {
+      u.beginPacket(IPAddress(239, 255, 255, 250), 1900); u.write((const uint8_t *)ms, strlen(ms)); u.endPacket();
+      uint32_t t0 = millis();
+      while (millis() - t0 < 2500) {               // answers to our search, or the camera's own NOTIFY
+        int n = u.parsePacket();
+        if (n > 0) {
+          n = u.read((uint8_t *)buf, sizeof(buf) - 1); buf[max(n, 0)] = 0;
+          if (strstr(buf, "ICPO-WFTEOSSystemService")) {
+            strncpy(camIpStr, u.remoteIP().toString().c_str(), sizeof(camIpStr) - 1);
+            u.stop(); return true;
+          }
+        }
+        vTaskDelay(pdMS_TO_TICKS(20));
+      }
+    }
+    u.stop();
+  }
+  // camera access-point mode: the camera is the router
+  IPAddress gw = WiFi.gatewayIP();
+  if (gw != IPAddress(0, 0, 0, 0)) { strncpy(camIpStr, gw.toString().c_str(), sizeof(camIpStr) - 1); return true; }
+  setErr("camera not found on Wi-Fi");
+  return false;
+}
+
+static void closeIp() {
+  cmdSock.stop(); evtSock.stop();
+  held = false; lvOn = false; movOn = false;
+  for (auto &s : slots) { s.value = -1; s.count = 0; }
+  modelStr[0] = 0;
+}
+
+static bool openIp() {
+  IPAddress ip; ip.fromString(camIpStr);
+  if (!cmdSock.connect(ip, 15740, 4000)) { setErr("camera did not answer (port 15740)"); return false; }
+  cmdSock.setNoDelay(true);
+  // Init Command Request: our GUID + name; the camera remembers both when paired
+  uint8_t p[8 + 16 + 64 + 4]; int n = 8;
+  memcpy(p + n, wGuid, 16); n += 16;
+  for (const char *c = CLIENT_NAME; *c; c++) { put16(p + n, (uint8_t)*c); n += 2; }
+  put16(p + n, 0); n += 2;
+  put32(p + n, 0x00010000); n += 4;
+  put32(p, n); put32(p + 4, 1);
+  if (!sockWrite(p, n)) { setErr("Wi-Fi send failed"); return false; }
+  uint8_t h[8];
+  if (!sockRead(cmdSock, h, 8, 30000)) { setErr("no answer - confirm pairing on the camera"); return false; }   // camera may wait for OK
+  uint32_t L = get32(h), type = get32(h + 4);
+  if (type == 5) { setErr("camera refused: pair Horizon Mini on the camera"); return false; }
+  if (type != 2 || L < 12 || L > 200) { setErr("unexpected init answer"); return false; }
+  uint8_t b[200]; if (!sockRead(cmdSock, b, L - 8, 4000)) return false;
+  uint32_t conn = get32(b);
+  int k = 0;                                       // camera name (UTF-16) after connection no. + GUID
+  for (int i = 20; i + 1 < (int)L - 8 - 4 && k < (int)sizeof(modelStr) - 7; i += 2) {
+    uint16_t ch = get16(b + i); if (!ch) break;
+    if (k == 0) { strcpy(modelStr, "Canon "); k = 6; }
+    modelStr[k++] = (ch >= 32 && ch < 128) ? (char)ch : '?';
+  }
+  modelStr[k] = 0;
+  // Init Event Request on a second socket
+  if (!evtSock.connect(ip, 15740, 4000)) { setErr("event channel failed"); return false; }
+  uint8_t e[12]; put32(e, 12); put32(e + 4, 3); put32(e + 8, conn);
+  evtSock.write(e, 12);
+  uint8_t ea[8];
+  if (!sockRead(evtSock, ea, 8, 5000) || get32(ea + 4) != 4) { setErr("event channel refused"); return false; }
+  tid = 0xFFFFFFFF;                                // OpenSession goes out as transaction 0
+  uint16_t r = txn1(0x1002, 1);
+  if (r != 0x2001 && r != 0x201E) { setErr("OpenSession failed"); return false; }
+  txn1(0x9114, 1);                                 // SetRemoteMode
+  txn1(0x9115, 1);                                 // SetEventMode
+  for (int i = 0; i < 3; i++) poll();
+  return true;
+}
+
+static void wifiWorker(void *) {
+  WiFi.mode(WIFI_STA);
+  for (;;) {
+    linkState = WAIT;
+    if (WiFi.status() != WL_CONNECTED) {
+      WiFi.disconnect(); vTaskDelay(pdMS_TO_TICKS(200));
+      WiFi.begin(wSsid, wPass);
+      uint32_t t0 = millis();
+      while (WiFi.status() != WL_CONNECTED && millis() - t0 < 20000) vTaskDelay(pdMS_TO_TICKS(100));
+      if (WiFi.status() != WL_CONNECTED) { setErr("cannot join camera Wi-Fi"); linkState = ERR; vTaskDelay(pdMS_TO_TICKS(3000)); continue; }
+      vTaskDelay(pdMS_TO_TICKS(500));
+    }
+    bool ok = findCamera() && openIp();
+    if (!ok) { closeIp(); linkState = ERR; vTaskDelay(pdMS_TO_TICKS(3000)); continue; }
+    serve([]() { return WiFi.status() == WL_CONNECTED && cmdSock.connected(); });
+    setErr("camera Wi-Fi link dropped");
+    closeIp();
+    xQueueReset(q);
+    vTaskDelay(pdMS_TO_TICKS(1500));
   }
 }
 
@@ -560,8 +751,24 @@ void begin() {
   linkState = WAIT;
 }
 
+void beginWifi(const char *ssid, const char *pass, const char *ip, const uint8_t guid[16]) {
+  if (q) return;
+  viaWifi = true;
+  strncpy(wSsid, ssid, sizeof(wSsid) - 1); strncpy(wPass, pass, sizeof(wPass) - 1); strncpy(wIp, ip, sizeof(wIp) - 1);
+  memcpy(wGuid, guid, 16);
+  q = xQueueCreate(16, sizeof(Cmd));
+  dataMax = 96 * 1024;
+  dataBuf = (uint8_t *)heap_caps_malloc(dataMax, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (!dataBuf) { dataMax = 48 * 1024; dataBuf = (uint8_t *)malloc(dataMax); }
+  xTaskCreatePinnedToCore(wifiWorker, "camIp", 8192, nullptr, 2, nullptr, 1);
+  linkState = WAIT;
+}
+bool wifi() { return viaWifi; }
+const char *camIp() { return camIpStr; }
+int rssi() { return viaWifi && WiFi.status() == WL_CONNECTED ? WiFi.RSSI() : 0; }
+
 Link link() { return linkState; }
-int devices() { usb_host_lib_info_t i; return (q && usb_host_lib_info(&i) == ESP_OK) ? i.num_devices : 0; }
+int devices() { usb_host_lib_info_t i; return (q && !viaWifi && usb_host_lib_info(&i) == ESP_OK) ? i.num_devices : 0; }
 const char *model() { return modelStr; }
 const char *lastErr() { return errStr; }
 bool oldRelease() { return oldRel; }
@@ -570,6 +777,7 @@ bool idle() { return q && uxQueueMessagesWaiting(q) == 0 && !working; }
 int lensSteps() { return lensMoved; }
 uint16_t lensAnswer() { return lensCode; }
 bool liveView() { return lvOn; }
+bool movie() { return movOn; }
 float tvSeconds(int c) { return tvSec(c); }
 int nearestTv(int code) {                                     // a shutter code the camera accepts, 30 s .. 1/8000
   code = constrain(code, 0x10, 0xA0);
