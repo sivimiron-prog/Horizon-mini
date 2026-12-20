@@ -103,11 +103,18 @@ Status extras: `br` last photo brightness %, `tgt` target %, `aerr` stops off ta
 The stack reaches the start point from the side it moves toward (lens backlash). Live view is switched off before each photo.
 Status extras: `fpos`, `fstart`, `fend`, `lens` (last lens answer, 2001 = OK), `lv`, `stk` (stack running).
 
+## Auto HDR (firmware 4.4)
+`SET {"mode":"hdr","hdr":{"method":"auto","max":7,"ev":2}}` then `START`. Needs the camera link (USB or Wi-Fi), M mode, fixed ISO, manual focus.
+Horizon takes the middle photo, reads its thumbnail, adds darker photos until at most 0.5 % of the picture is blown out, then brighter
+photos until at most 3 % is near black, up to `max` photos. Only the shutter speed changes; it is put back afterwards, also after STOP.
+The limits are in `firmware/HorizonMini/hdr_logic.h`. Status extras: `hn` photos in this set, `hb` / `hd` last photo % blown / % dark.
+
 ## Roadmap
 - [x] Stage 1: cable control (intervalometer, bulb ramp, HDR AEB/bulb, remote)
 - [x] Stage 2: USB camera control (Canon PTP: shutter, aperture, ISO, B/M, USB shooting)
 - [x] Stage 3: auto holy-grail ramp (thumbnail brightness, sun-following target) - field test pending
 - [x] Stage 4: focus stacking + automatic USB HDR - camera test pending
+- [x] Auto HDR (firmware 4.4) - camera test pending
 - [ ] Round case (3D printed) for the board + 1100 mAh battery
 - [ ] Stage 5: Wi-Fi camera control (Canon PTP over Wi-Fi: same commands as USB, camera's own network, pairing once)
 - [ ] Later: bulb > 30 s in the auto ramp, faster focus stacking, JLC board for selling

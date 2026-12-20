@@ -24,6 +24,7 @@
 #include <math.h>
 #include <esp_random.h>
 #include "horizon_usb.h"
+#include "hdr_logic.h"
 #include <WiFi.h>
 #include <esp_now.h>
 #include <esp_wifi.h>
@@ -49,7 +50,7 @@ const int PIN_BATT    = D3;
 const int PIN_BOOST   = D2;
 const gpio_num_t WAKE_GPIO = GPIO_NUM_9;   // = D10
 
-const char *FW_VERSION = "4.3-sync";
+const char *FW_VERSION = "4.4-autohdr";
 
 // ---------------- settings ----------------
 struct Settings {
@@ -69,6 +70,7 @@ struct Settings {
   float aDay = 40, aNight = 20; bool aSun = true; float aLat = NAN, aLon = NAN;
   float aMaxTv = 20; int aMaxIso = 3200; bool aAvFixed = true; float aAvWide = 2.8; int aStep = 1;
   int hFrames = 5; float hEv = 2;      // USB HDR: number of frames and EV step
+  int hMax = 7;                        // auto HDR: most photos in one set
   int fSize = 1, fPer = 1; float fSettle = 1.0;   // focus stack: lens step size 1..3, steps per frame, settle (s)
   int fN = 0;                          // focus stack: number of photos wanted (0 = use steps per frame)
   String link = "usb";                 // camera control over: usb | wifi (Canon "Remote control (EOS Utility)")
@@ -185,7 +187,8 @@ void serviceSeq() {
     case A_FRAME:  seqFrame++; break;
   }
 }
-bool busy() { return stepIdx >= 0 || seqOn; }
+bool ahBusy();                                       // auto HDR set running (below)
+bool busy() { return stepIdx >= 0 || seqOn || ahBusy(); }
 uint32_t exposeStartMs = 0, exposeLenMs = 0;     // current shutter-closed step (for live timers)
 void enterStep() { stepT0 = millis(); lines(steps[stepIdx].shutter, steps[stepIdx].focus);
   if (steps[stepIdx].shutter) { exposeStartMs = stepT0; exposeLenMs = steps[stepIdx].holdMs; } }
@@ -271,8 +274,92 @@ void serviceAuto() {                                         // after each measu
 }
 float tvSeconds(int c) { return c < 0 ? NAN : powf(2.0f, (0x38 - c) / 8.0f); }
 
+// ---------------- auto HDR ----------------
+// Takes the middle photo, looks at its thumbnail, then adds darker and brighter photos only as needed.
+// Only the shutter speed changes, and the starting speed is always put back (also after Stop).
+enum AhPh : uint8_t { AH_OFF, AH_SET, AH_PRESS, AH_RELEASE, AH_PHOTO, AH_SETTLE, AH_RESTORE };
+AhPh ahPh = AH_OFF; HdrPlan ahPlan; int ahBase = 0, ahCode = 0, ahTries = 0;
+uint32_t ahAt = 0, ahPressed = 0, ahSeq = 0; int ahCount = 0; float ahBlown = -1, ahDark = -1;
+bool ahBusy() { return ahPh != AH_OFF; }
+int ahCodeFor(int k) { return cam::nearestTv(ahBase - (int)lroundf(k * S.hEv * 8)); }   // k steps brighter (+) / darker (-)
+bool ahRoom(int k) {                                   // a real step left on this side (not at 30 s or 1/8000)?
+  return abs((ahCodeFor(k) - ahBase) + (int)lroundf(k * S.hEv * 8)) <= 2;
+}
+void ahErr(const char *m) { bleSend(String("{\"t\":\"err\",\"msg\":\"") + m + "\"}"); }
+const char *ahProblem() {                              // why auto HDR cannot start, or nullptr
+  if (!usbActive()) return "Auto HDR needs the camera link: turn it on, link the camera and choose Shoot with Camera link";
+  int md = cam::prop(cam::MODE), tv = cam::prop(cam::TV);
+  if ((md >= 0 && md != 3) || tv < 0 || tv == cam::BULB_CODE) return "Auto HDR: set the camera to M with a normal shutter speed";
+  if (cam::prop(cam::ISO) == 0) return "Auto HDR: set a fixed ISO on the camera (not Auto)";
+  return nullptr;
+}
+void ahSet(int code, int ph) { ahCode = code; ahPh = (AhPh)ph; ahTries = 0; ahAt = millis(); }
+bool ahBegin() {
+  const char *e = ahProblem();
+  if (e) { ahErr(e); return false; }
+  ahBase = cam::prop(cam::TV); ahPlan.begin(S.hMax); ahCount = 0; ahBlown = ahDark = -1;
+  lastExposure = cam::tvSeconds(ahBase);
+  cam::toneScan(true);
+  ahSet(ahBase, AH_SET);
+  return true;
+}
+void ahStop() {                                        // Stop pressed: finish the open photo, then put the shutter speed back
+  if (ahPh == AH_OFF || ahPh == AH_RESTORE) return;
+  bool open = ahPh == AH_RELEASE || ahPh == AH_PHOTO;
+  cam::post(cam::OP_REL_OFF); digitalWrite(PIN_LED, LOW);
+  ahSet(ahBase, AH_RESTORE);
+  if (open) ahAt = max(millis(), ahPressed + (uint32_t)(lastExposure * 1000)) + 300;
+}
+void ahEnd() {
+  ahPh = AH_OFF; cam::toneScan(false);
+  if (state == RUNNING && frame > 0) nextShotMs = S.hRepeat ? max(nextShotMs, millis() + (uint32_t)(S.minGap * 1000)) : millis();
+}
+void serviceAutoHdr() {
+  if (ahPh == AH_OFF) return;
+  if (cam::link() != cam::READY) { digitalWrite(PIN_LED, LOW); ahErr("Auto HDR stopped: camera link lost. Check the shutter speed on the camera"); ahEnd(); return; }
+  if ((int32_t)(millis() - ahAt) < 0) return;
+  switch (ahPh) {
+    case AH_SET: case AH_RESTORE:                      // set the shutter speed and check the camera took it
+      if (!cam::idle()) return;
+      if (cam::prop(cam::TV) == ahCode) {
+        if (ahPh == AH_RESTORE) { ahEnd(); return; }
+        ahPh = AH_PRESS; return;
+      }
+      if (ahTries++ >= 20) {                           // about 10 s: the camera may still be writing the last photo
+        ahErr("Auto HDR: the camera refused a shutter speed. Check it on the camera");
+        if (ahPh == AH_RESTORE) ahEnd(); else ahSet(ahBase, AH_RESTORE);
+        return;
+      }
+      cam::post(cam::OP_SET, cam::TV, ahCode); ahAt = millis() + 500; return;
+    case AH_PRESS:
+      ahSeq = cam::brightCount(); lastExposure = cam::tvSeconds(ahCode);
+      cam::post(cam::OP_REL_ON); digitalWrite(PIN_LED, HIGH);
+      ahPressed = millis(); ahAt = ahPressed + 300; ahPh = AH_RELEASE; return;
+    case AH_RELEASE:
+      cam::post(cam::OP_REL_OFF); ahPh = AH_PHOTO;
+      ahAt = ahPressed + max(300UL, (unsigned long)(lastExposure * 1000)); return;
+    case AH_PHOTO:
+      digitalWrite(PIN_LED, LOW);
+      if (cam::brightCount() != ahSeq) { ahPh = AH_SETTLE; ahAt = millis() + max(1200UL, (unsigned long)(S.hGap * 1000)); return; }
+      // long-exposure noise reduction doubles the time, so wait twice the exposure plus 15 s
+      if (millis() - ahPressed > (uint32_t)(lastExposure * 2000) + 15000) {
+        ahErr("Auto HDR: no photo came back. Use manual focus and check the memory card");
+        ahSet(ahBase, AH_RESTORE);
+      }
+      return;
+    case AH_SETTLE: {                                  // RAW+JPEG reports twice: by now both files are measured
+      if (!cam::idle()) return;
+      ahCount++; ahBlown = cam::blownPct(); ahDark = cam::darkPct();
+      int k = ahPlan.next(ahBlown, ahDark, ahRoom(-(ahPlan.down + 1)), ahRoom(ahPlan.up + 1));
+      if (k) ahSet(ahCodeFor(k), AH_SET); else ahSet(ahBase, AH_RESTORE);
+      return; }
+    default: return;
+  }
+}
+
 float buildShot() {                  // queues one frame, returns seconds it will take (exposure part)
   stepCount = 0; float total = 0;
+  if (S.mode == "hdr" && S.hMethod == "auto") { ahBegin(); return 0; }   // the number of photos is not known yet
   if (S.mode == "hdr" && S.hMethod == "usb") {    // Horizon sets each bracket's shutter speed over USB
     int base = cam::prop(cam::TV);
     if (!usbActive() || base < 0 || base == cam::BULB_CODE) return 0;
@@ -314,6 +401,7 @@ float buildShot() {                  // queues one frame, returns seconds it wil
 void startProgram() {
   if (S.mode == "hdr" && S.hMethod == "usb" && !usbActive()) {
     bleSend("{\"t\":\"err\",\"msg\":\"USB HDR needs USB: turn on USB control, link the camera and choose Shoot with USB\"}"); return; }
+  if (S.mode == "hdr" && S.hMethod == "auto") { const char *e = ahProblem(); if (e) { ahErr(e); return; } }
   if (S.mode == "auto") {
     if (!usbActive()) { bleSend("{\"t\":\"err\",\"msg\":\"Auto ramp needs USB: turn on USB control, link the camera and choose Shoot with USB\"}"); return; }
     if (cam::prop(cam::MODE) == 4) cam::post(cam::OP_BULB, 0, 0);          // back to M
@@ -335,7 +423,7 @@ const char *mNames[] = {"", "shot", "bulb", "open", "burst", "focus"};
 bool programActive() { return state == WAITING || state == RUNNING; }
 void cancelManual() { if (mKind) abortSteps(); mKind = 0; mStarted = false; }
 void startManual(int kind, float delaySec) {
-  if (programActive() || state == LOWBATT) { bleSend("{\"t\":\"err\",\"msg\":\"busy: stop the program first\"}"); return; }
+  if (programActive() || ahBusy() || state == LOWBATT) { bleSend("{\"t\":\"err\",\"msg\":\"busy: stop the program first\"}"); return; }
   cancelManual(); mKind = kind; mAt = millis() + (uint32_t)(max(delaySec, 0.0f) * 1000); mStarted = false;
 }
 void serviceManual() {
@@ -356,7 +444,7 @@ void serviceManual() {
   }
   runSteps(); mStarted = true;
 }
-void stopProgram() { cancelManual(); abortSteps(); seqAbort(); seqIsStack = false; state = IDLE; }
+void stopProgram() { cancelManual(); abortSteps(); seqAbort(); ahStop(); seqIsStack = false; state = IDLE; }
 
 // ---------------- focus stack ----------------
 // The lens has a little slack, so it reaches the start point from the side the stack moves toward.
@@ -562,6 +650,9 @@ void sendStatus() {
     if (tv >= 0) d["tv"] = tv; if (av >= 0) d["av"] = av; if (iso >= 0) d["iso"] = iso; if (md >= 0) d["md"] = md;
     if (cam::oldRelease()) d["oldrel"] = true;
     float br = cam::brightness(); if (br >= 0) d["br"] = roundf(br * 10) / 10;
+    if (S.mode == "hdr" && S.hMethod == "auto") {       // auto HDR: photos in this set, % blown, % dark
+      d["hn"] = ahCount; if (ahBlown >= 0) { d["hb"] = roundf(ahBlown * 10) / 10; d["hd"] = roundf(ahDark * 10) / 10; }
+    }
     if (S.mode == "auto") {
       d["tgt"] = roundf(autoTarget() * 10) / 10;
       if (!isnan(autoErr)) d["aerr"] = roundf(autoErr * 100) / 100;
@@ -595,6 +686,7 @@ void applyJson(JsonDocument &j) {
   S.hGap = j["hdr"]["gap"] | S.hGap; S.hRepeat = j["hdr"]["repeat"] | S.hRepeat;
   S.trig = j["trig"] | S.trig; S.focusHold = j["focus"]["hold"] | S.focusHold;
   S.hFrames = j["hdr"]["frames"] | S.hFrames; S.hEv = j["hdr"]["ev"] | S.hEv;
+  S.hMax = constrain((int)(j["hdr"]["max"] | S.hMax), 2, 9);
   S.fSize = constrain((int)(j["stack"]["size"] | S.fSize), 1, 3); S.fPer = max(1, (int)(j["stack"]["per"] | S.fPer));
   S.fN = max(0, (int)(j["stack"]["frames"] | S.fN));
   S.fSettle = j["stack"]["settle"] | S.fSettle;
@@ -779,6 +871,7 @@ void loop() {
   serviceProgram();
   serviceAuto();
   serviceSeq();
+  serviceAutoHdr();
   serviceSync();
   if (seqIsStack && !seqOn && state == RUNNING) { state = DONE; seqIsStack = false; }
   serviceButton();

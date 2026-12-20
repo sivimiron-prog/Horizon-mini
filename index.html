@@ -236,14 +236,20 @@ body.night .shootBtn{box-shadow:0 0 0 8px var(--bg2),0 0 0 9px var(--line2)}
 <!-- HDR -->
 <section id="hdr">
   <div class="card">
-    <h2>HDR by cable</h2>
-    <div class="row"><label>Method</label><select id="hMethod"><option value="aeb">Camera AEB (any light)</option><option value="bulb">Bulb bracket (dusk/night)</option><option value="usb">USB automatic (Horizon sets each shutter)</option></select></div>
+    <h2>HDR</h2>
+    <div class="row"><label>Method</label><select id="hMethod"><option value="aeb">Camera AEB (any light)</option><option value="bulb">Bulb bracket (dusk/night)</option><option value="auto">Auto HDR</option><option value="usb">Fixed bracket over camera link</option></select></div>
     <div id="hAeb">
       <div class="note">Turn on AEB in the camera and set the drive to continuous. Horizon holds the shutter until the bracket is done.</div>
       <div class="row"><label>Shots in camera bracket</label><input id="hAebShots" type="number" min="2" max="9" value="3"></div>
       <div class="row"><label>Hold per shot (ms)</label><input id="hAebHold" type="number" min="100" value="600"></div>
     </div>
     <div class="note" id="hUsbNote" style="display:none">Needs USB control on and Shoot with USB, camera on M. The camera's current shutter speed is the middle frame; Horizon sets each bracket and then puts it back. Frames and EV step below.</div>
+    <div id="hAuto" style="display:none">
+      <div class="note">Horizon takes a photo, checks it, then adds darker photos until the sky is safe and brighter photos until the shadows open. It only changes the shutter speed and puts it back at the end. Your photos are not edited.</div>
+      <div class="note">Camera: link on, M mode, fixed ISO, manual focus, AEB off, on a tripod. In an HDR timelapse, the number of photos can change from one set to the next.</div>
+      <div class="row"><label>Most photos per set</label><select id="hMax"><option>3</option><option>5</option><option selected>7</option><option>9</option></select></div>
+      <div class="row"><label>Step between photos (EV)</label><select id="hAutoEv"><option>1</option><option>1.5</option><option selected>2</option></select></div>
+    </div>
     <div id="hBulb">
       <div class="note">Camera on B. Exposures longer than about 1/30 s are timed accurately.</div>
       <div class="row" id="rowHMid"><label>Middle exposure (s)</label><input id="hMid" type="number" step="0.1" min="0.05" value="2"></div>
@@ -367,7 +373,7 @@ function fmtClock(d){ return d? d.toLocaleTimeString([], {hour:'2-digit',minute:
 
 // ---------- saved settings ----------
 const FIELDS = ['fSize','fPer','fSettle','fBy','fN','aDay','aNight','aSun','aMaxTv','aMaxIso','aAv','aAvWide','aStep','focusHold','rmBulb','rmBurstN','rmBurstGap','mode','interval','frames','delay','shutterMode','bulb','rStart','rEnd','rBegin','rLen','rCurve','rStretch',
-  'sLat','sLon','sKind','hMethod','hAebShots','hAebHold','hMid','hFrames','hEv','hGap','hRepeat','pulse','preFocus','preFocusMs','wake','minGap','night'];
+  'sLat','sLon','sKind','hMethod','hAebShots','hAebHold','hMid','hFrames','hEv','hMax','hAutoEv','hGap','hRepeat','pulse','preFocus','preFocusMs','wake','minGap','night'];
 function save(){ try{ const o={}; FIELDS.forEach(f=>{const e=$(f); o[f]= e.type==='checkbox'? e.checked : e.value;}); localStorage.setItem('hm', JSON.stringify(o)); }catch(e){} }
 function load(){ try{ const o=JSON.parse(localStorage.getItem('hm')||'{}'); FIELDS.forEach(f=>{ if(o[f]!==undefined){const e=$(f); if(e.type==='checkbox') e.checked=o[f]; else e.value=o[f];} }); }catch(e){} }
 
@@ -404,8 +410,8 @@ function drawRamp(){ const cv=$('rampCv'), g=cv.getContext('2d'); const W=cv.wid
 function hdrList(){ const mid=num('hMid'), n=parseInt($('hFrames').value), ev=parseFloat($('hEv').value); const out=[];
   for(let i=0;i<n;i++){ out.push(mid*Math.pow(2,(i-(n-1)/2)*ev)); } return out; }
 function hdrTable(){ const l=hdrList(); $('hTable').innerHTML = l.map((e,i)=>`<tr><td>Frame ${i+1}</td><td>${fmtExp(e)}${e<1/30?' <span class="warn">too short</span>':''}</td></tr>`).join('');
-  const hm=$('hMethod').value, aeb=hm==='aeb', usb=hm==='usb';
-  $('hAeb').style.display=aeb?'':'none'; $('hBulb').style.display=aeb?'none':''; $('hUsbNote').style.display=usb?'':'none';
+  const hm=$('hMethod').value, aeb=hm==='aeb', usb=hm==='usb', auto=hm==='auto'; $('hAuto').style.display=auto?'':'none';
+  $('hAeb').style.display=aeb?'':'none'; $('hBulb').style.display=aeb||auto?'none':''; $('hUsbNote').style.display=usb?'':'none';
   $('rowHMid').style.display=usb?'none':''; $('hTable').style.display=usb?'none':''; }
 
 // ---------- sun (NOAA-style) ----------
@@ -444,7 +450,7 @@ function updateNotes(){ const iv=num('interval'), fr=parseInt($('frames').value)
   $('modeNote').textContent = m==='interval' ? `Every ${iv}s, ${fr||'∞'} frames, ${bulbMode? 'bulb '+fmtExp(num('bulb')) : 'camera sets the exposure'}.`
     : m==='auto' ? `Auto ramp every ${iv}s: brightness ${num('aDay')}% by day → ${num('aNight')}% at night${$('aSun').checked?' (follows the sun)':''}, shutter up to ${num('aMaxTv')}s, ISO up to ${$('aMaxIso').value}. Needs USB.${$('aSun').checked && isNaN(parseFloat($('sLat').value)) ? ' No location yet: Sun tab → Use my location.' : ''}`
     : m==='ramp' ? `Bulb ramp ${fmtExp(num('rStart'))} → ${fmtExp(num('rEnd'))} over ${num('rLen')} min, every ${iv}s.`
-    : `HDR: ${$('hMethod').value==='aeb' ? 'camera AEB, '+$('hAebShots').value+' shots' : $('hMethod').value==='usb' ? parseInt($('hFrames').value)+' frames over USB, ±'+$('hEv').value+' EV around the camera setting' : parseInt($('hFrames').value)+' bulb frames, ±'+$('hEv').value+' EV'}${$('hRepeat').checked?', repeating every '+iv+'s':''}.`; }
+    : `HDR: ${$('hMethod').value==='aeb' ? 'camera AEB, '+$('hAebShots').value+' shots' : $('hMethod').value==='auto' ? 'auto, up to '+$('hMax').value+' photos, '+$('hAutoEv').value+' EV apart' : $('hMethod').value==='usb' ? parseInt($('hFrames').value)+' frames over USB, ±'+$('hEv').value+' EV around the camera setting' : parseInt($('hFrames').value)+' bulb frames, ±'+$('hEv').value+' EV'}${$('hRepeat').checked?', repeating every '+iv+'s':''}.`; }
 
 // ---------- settings packet (protocol v1) ----------
 function packet(){ const b=rampBeginDate();
@@ -455,7 +461,7 @@ function packet(){ const b=rampBeginDate();
     stack:stackCfg(),
     auto:{day:num('aDay'), night:num('aNight'), sun:$('aSun').checked, lat: parseFloat($('sLat').value), lon: parseFloat($('sLon').value),
       maxTv:num('aMaxTv'), maxIso:parseInt($('aMaxIso').value), avFixed:$('aAv').value==='fixed', avWide:num('aAvWide'), step:parseInt($('aStep').value)},
-    hdr:{frames:parseInt($('hFrames').value), ev:parseFloat($('hEv').value), method:$('hMethod').value, aebShots:parseInt($('hAebShots').value), aebHold:parseInt($('hAebHold').value), list:hdrList(), gap:num('hGap'), repeat:$('hRepeat').checked} }; }
+    hdr:{frames:parseInt($('hFrames').value), ev:parseFloat($($('hMethod').value==='auto'?'hAutoEv':'hEv').value), max:parseInt($('hMax').value), method:$('hMethod').value, aebShots:parseInt($('hAebShots').value), aebHold:parseInt($('hAebHold').value), list:hdrList(), gap:num('hGap'), repeat:$('hRepeat').checked} }; }
 
 // ---------- Bluetooth (Nordic UART) ----------
 const NUS='6e400001-b5a3-f393-e0a9-e50e24dcca9e', RX='6e400002-b5a3-f393-e0a9-e50e24dcca9e', TX='6e400003-b5a3-f393-e0a9-e50e24dcca9e';
@@ -479,7 +485,7 @@ $('btnConnect').onclick=async()=>{
 async function syncClock(){ const t=Math.floor(Date.now()/1000), tz=-new Date().getTimezoneOffset(); return send(`TIME ${t} ${tz}`); }
 $('btnSync').onclick=syncClock;
 $('btnSend').onclick=()=>send('SET '+JSON.stringify(packet()));
-$('btnStart').onclick=async()=>{ save(); await send('SET '+JSON.stringify(packet())); await send('START'); };
+$('btnStart').onclick=async()=>{ save(); if(dev && $('mode').value==='hdr' && $('hMethod').value==='auto' && window.hmFw && parseFloat(window.hmFw)<4.4){ $('modeNote').textContent='⚠ Auto HDR needs firmware 4.4 or newer on the Horizon Mini.'; return; } await send('SET '+JSON.stringify(packet())); await send('START'); };
 $('btnStop').onclick=()=>send('STOP');
 $('btnTest').onclick=()=>send('SHOT');
 $('btnFocus').onclick=()=>send('FOCUS');
@@ -679,10 +685,10 @@ function showStatus(m){ const names={idle:'Idle',wait:'Waiting',run:'Running',ex
   $('stBar').style.width = m.frames? Math.min(100,100*m.frame/m.frames)+'%' : '0%';
   let lastBr=null;
   if(m.br!=null) lastBr=m.br;
-  $('stAuto').textContent = (m.tgt!=null) ? `Last photo ${m.br??'–'}% · target ${m.tgt}%${m.alt!=null?' · sun '+m.alt+'°':''}${m.aerr!=null?' · off by '+(m.aerr>0?'+':'')+m.aerr+' EV':''}${m.alim? (m.alim>0?' · at brightest limit':' · at darkest limit'):''}${m.tv!=null?' · '+tvText(m.tv)+' '+avText(m.av)+' ISO '+isoText(m.iso):''}` : (m.br!=null? `Last photo brightness ${m.br}%` : '');
+  $('stAuto').textContent = (m.tgt!=null) ? `Last photo ${m.br??'–'}% · target ${m.tgt}%${m.alt!=null?' · sun '+m.alt+'°':''}${m.aerr!=null?' · off by '+(m.aerr>0?'+':'')+m.aerr+' EV':''}${m.alim? (m.alim>0?' · at brightest limit':' · at darkest limit'):''}${m.tv!=null?' · '+tvText(m.tv)+' '+avText(m.av)+' ISO '+isoText(m.iso):''}` : (m.hn!=null&&m.hb!=null? `Auto HDR: ${m.hn} photo${m.hn===1?'':'s'} in this set · last photo: ${m.hb}% too bright, ${m.hd}% too dark${m.tv!=null?' · '+tvText(m.tv):''}` : m.br!=null? `Last photo brightness ${m.br}%` : '');
   if(m.br!=null) window.hmLastBr=m.br;
   if(m.pct!=null){ $('battPill').textContent=m.pct+'%'+(m.chg?' · charging':''); } }
-function showInfo(m){ $('devTable').innerHTML = Object.entries(m).filter(([k])=>k!=='t').map(([k,v])=>`<tr><td>${k}</td><td>${v}</td></tr>`).join(''); }
+function showInfo(m){ window.hmFw=m.fw; $('devTable').innerHTML = Object.entries(m).filter(([k])=>k!=='t').map(([k,v])=>`<tr><td>${k}</td><td>${v}</td></tr>`).join(''); }
 
 // ---------- demo device ----------
 function Demo(){ let dusb='off', dmd=3, dcam={TV:0x60,AV:0x30,ISO:0x48}; let cfg=packet(), st='idle', frame=0, t0=0, nextAt=0, timer=null, batt=87, man=null, mt=null;
@@ -706,7 +712,7 @@ function Demo(){ let dusb='off', dmd=3, dcam={TV:0x60,AV:0x30,ISO:0x48}; let cfg
   const tick=()=>{ const now=Date.now(); if(st==='wait'&&now>=nextAt){ st='run'; }
     if(st==='run'&&now>=nextAt){ frame++; const e=exposure(now); let iv=cfg.interval; if(e&&cfg.ramp.stretch) iv=Math.max(iv,e+cfg.minGap);
       nextAt=now+iv*1000/20; if(cfg.frames&&frame>=cfg.frames){ st='done'; clearInterval(timer); } }
-    const e=exposure(now); emit({t:'status',state:st,frame,frames:cfg.frames,exp:e,next:Math.max(0,(nextAt-now)/1000*20),left:cfg.frames? (cfg.frames-frame)*cfg.interval : null,pct:batt, usb:dusb, cam: dusb==='ok'?'Canon EOS 80D (demo)':undefined, tv: dusb==='ok'?dcam.TV:undefined, av: dusb==='ok'?dcam.AV:undefined, iso: dusb==='ok'?dcam.ISO:undefined, md: dusb==='ok'?dmd:undefined, trig:cfg.trig}); };
+    const e=exposure(now); emit({t:'status',state:st,frame,frames:cfg.frames,exp:e,next:Math.max(0,(nextAt-now)/1000*20),left:cfg.frames? (cfg.frames-frame)*cfg.interval : null,pct:batt, usb:dusb, cam: dusb==='ok'?'Canon EOS 80D (demo)':undefined, tv: dusb==='ok'?dcam.TV:undefined, av: dusb==='ok'?dcam.AV:undefined, iso: dusb==='ok'?dcam.ISO:undefined, md: dusb==='ok'?dmd:undefined, trig:cfg.trig, ...(cfg.mode==='hdr'&&cfg.hdr.method==='auto'&&frame? {hn:Math.min(4,cfg.hdr.max),hb:0.3,hd:1.8}:{})}); };
   this.cmd=line=>{ log('> '+line.slice(0,80)); const [c,...r]=line.split(' ');
     if(c==='SET') cfg=Object.assign({},cfg,JSON.parse(r.join(' '))); else if(c==='START'){ frame=0; t0=Date.now(); st='wait'; nextAt=Date.now()+cfg.delay*1000/20; clearInterval(timer); timer=setInterval(tick,250); }
     else if(c==='STOP'){ st='idle'; man=null; clearInterval(timer); tick(); }

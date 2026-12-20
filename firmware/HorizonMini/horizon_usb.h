@@ -28,6 +28,10 @@ namespace cam {
   struct Limits { float maxTv; int maxIso; bool avFixed; float avWide; int avStart; };
   float brightness();                // last photo's average brightness, 0..100 %, -1 if none yet
   uint32_t brightCount();            // increases with every new measurement
+  // auto HDR: how much of the last photo is blown out / lost in the dark (only while toneScan is on)
+  void toneScan(bool on);
+  float blownPct();                  // % of the picture at or near pure white
+  float darkPct();                   // % of the picture in near-black shadow
   void setLimits(const Limits &l);
   int limitHit();
   // stage 4: sequences (focus stack, USB HDR)

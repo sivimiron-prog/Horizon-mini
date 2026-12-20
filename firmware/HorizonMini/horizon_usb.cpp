@@ -148,6 +148,29 @@ static float jpegMean(const uint8_t *p, int n) {
   if (jd_decomp(&jd, jOut, scale) != JDR_OK || !d.cnt) return -1;
   return (float)d.sum / d.cnt / 1000.0f / 255.0f * 100.0f;                         // 0..100 %
 }
+// ---------------- auto HDR: blown / dark share of a photo ----------------
+#include "hdr_logic.h"
+static volatile bool toneOn = false;
+static volatile float blown = -1, dark = -1;
+struct ToneIn { JpgIn in; ToneCount t; };           // JpgIn must stay first (jIn uses it)
+static UINT jTone(JDEC *jd, void *bmp, JRECT *r) {
+  ToneIn *d = (ToneIn *)jd->device;
+  const uint8_t *px = (const uint8_t *)bmp;
+  for (int y = r->top; y <= r->bottom; y++)
+    for (int x = r->left; x <= r->right; x++, px += 3) d->t.add(y, px[0], px[1], px[2]);
+  return 1;
+}
+static bool jpegTones(const uint8_t *p, int n) {
+  int s0 = 0; while (s0 + 1 < n && !(p[s0] == 0xFF && p[s0 + 1] == 0xD8)) s0++;
+  if (s0 + 1 >= n) return false;
+  static uint8_t pool[3500];
+  JDEC jd; ToneIn d{{p + s0, n - s0, 0, 0, 0}, {}};
+  if (jd_prepare(&jd, jIn, pool, sizeof(pool), &d) != JDR_OK) return false;
+  d.t.begin(jd.width, jd.height);
+  if (jd_decomp(&jd, jTone, 0) != JDR_OK || !d.t.n) return false;   // full size: small bright spots count
+  blown = d.t.blownPct(); dark = d.t.darkPct();
+  return true;
+}
 // ---------------- auto-ramp exposure steps ----------------
 static Limits lim = {20.0f, 3200, true, 2.8f, -1};
 static int nextVal(uint32_t prop, int cur, int dir);
@@ -323,6 +346,7 @@ static void measure(uint32_t handle) {
   if (r != 0x2001 || dataLen < 100) { setErr("no thumbnail"); return; }
   float m = jpegMean(dataBuf, dataLen);
   if (m < 0) { setErr("thumbnail decode failed"); return; }
+  if (toneOn && !jpegTones(dataBuf, dataLen)) { setErr("thumbnail decode failed"); return; }
   brightPct = m; brightSeq++;
 }
 
@@ -793,6 +817,9 @@ int nearestTv(int code) {                                     // a shutter code 
   return best;
 }
 uint32_t brightCount() { return brightSeq; }
+void toneScan(bool on) { toneOn = on; }
+float blownPct() { return blown; }
+float darkPct() { return dark; }
 void setLimits(const Limits &l) { lim = l; }
 int limitHit() { return atLimit; }
 int prop(uint32_t code) { PropSlot *s = slot(code); return s ? s->value : -1; }
